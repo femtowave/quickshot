@@ -31,6 +31,28 @@ void testSelection(){
     s.begin({740,200},6);s.end({760,200});assert(width(s.r)==760);
     s.begin({781,580},6);s.end({781,580});assert(!s.valid());
 }
+void testToolbarFit(){
+    const int centers[]={66,189,275,327,379,431,480};
+    const int actions[]={1,2,4,5,6,7,3};
+    for(int w:{640,768,1080,1366,1920,3840}){
+        for(float zoom:{1.f,1.25f,1.5f,1.75f,2.f,2.25f,2.5f,3.f}){
+            for(int x:{-w,0,1920}){
+                RECT m=box(x,120,w,1080);
+                for(RECT r:{m,box(x,120,32,32),box(x+w-32,1168,32,32)}){
+                    auto layout=layoutToolbar(r,m,zoom);
+                    auto t=layout.bounds;
+                    assert(t.left>=m.left && t.right<=m.right && t.top>=m.top && t.bottom<=m.bottom);
+                    if(w>=534*zoom)assert(layout.zoom==zoom);
+                    int y=t.top+layout.pixels(28);
+                    for(int i=0;i<7;i++)
+                        assert(layout.hit({t.left+layout.pixels(centers[i]),y})==actions[i]);
+                    assert(!layout.hit({t.left-1,y}) && !layout.hit({t.right,y}));
+                }
+            }
+        }
+    }
+    puts("Toolbar fit and button targets OK");
+}
 void testUi(){
     desk=box((GetSystemMetrics(SM_CXSCREEN)-860)/2,0,860,520);
     desktop.init(860,520);canvas.init(860,520);
@@ -46,7 +68,7 @@ void testUi(){
     }
     paintSelection();GdiFlush();canvas.save(L"idle.png");
     sel.begin({99,66},6);sel.end({740,358});marks.push_back({1,{570,126},{492,201}});paintSelection();GdiFlush();canvas.save(L"ui.png");
-    auto t=tool();assert(action({t.left+20,t.top+22})==1);
+    auto t=tool().bounds;assert(action({t.left+20,t.top+22})==1);
     assert(action({t.left+169,t.top+22})==2);
     assert(action({t.left+480,t.top+22})==3);
     assert(action({t.left+262,t.top+22})==4);
@@ -106,7 +128,7 @@ int main(){
     ULONG_PTR token;
     Gdiplus::GdiplusStartup(&token,&input,nullptr);
     try{
-        testPreferences();testSelection();testUi();check(MFStartup(MF_VERSION));
+        testPreferences();testSelection();testToolbarFit();testUi();check(MFStartup(MF_VERSION));
         Surface s,c;
         s.init(400,300);
         RECT top{0,0,400,150},bot{0,150,400,300};

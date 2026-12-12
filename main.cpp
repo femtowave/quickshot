@@ -130,22 +130,39 @@ RECT monitor(POINT p){
     OffsetRect(&mi.rcMonitor,-desk.left,-desk.top);
     return mi.rcMonitor;
 }
-RECT tool(){
-    int w=px(508),h=px(56),gap=px(13);
-    auto r=sel.r;auto m=monitor({r.right-1,r.bottom-1});
+struct ToolbarLayout {
+    RECT bounds;
+    float zoom;
+    int pixels(int n)const{return int(n*zoom+0.5f);}
+    int hit(POINT p)const{
+        if(!PtInRect(&bounds,p))return 0;
+        int dx=p.x-bounds.left;
+        if(dx<pixels(129))return 1;
+        if(dx<pixels(249))return 2;
+        for(int i=0;i<4;i++)if(dx<pixels(249+52*(i+1)))return 4+i;
+        return 3;
+    }
+};
+ToolbarLayout layoutToolbar(RECT r,RECT m,float dpiScale){
+    // Fit the entire strip, including both margins, on the selection's monitor.
+    constexpr int strip=508,bar=56,margin=13;
+    ToolbarLayout layout{{},std::min({dpiScale,width(m)/float(strip+2*margin),
+                                    height(m)/float(bar+2*margin)})};
+    int w=layout.pixels(strip),h=layout.pixels(bar);
+    int gap=std::min({layout.pixels(margin),(width(m)-w)/2,(height(m)-h)/2});
     int y=r.bottom+gap;
     if(y+h>m.bottom-gap)y=r.top-h-gap;
     if(y<m.top+gap)y=r.bottom-gap-h;
-    return box(fit(r.right-w,m.left+gap,m.right-gap-w),fit(y,m.top+gap,m.bottom-h-gap),w,h);
+    layout.bounds=box(fit(r.right-w,m.left+gap,m.right-gap-w),fit(y,m.top+gap,m.bottom-h-gap),w,h);
+    return layout;
+}
+ToolbarLayout tool(){
+    auto r=sel.r;
+    return layoutToolbar(r,monitor({r.right-1,r.bottom-1}),scale);
 }
 int action(POINT p){
     if(!sel.valid() || sel.drag!=Selection::Idle)return 0;
-    auto t=tool();if(!PtInRect(&t,p))return 0;
-    int dx=p.x-t.left;
-    if(dx<px(129))return 1;
-    if(dx<px(249))return 2;
-    if(dx<px(457))return 4+fit((dx-px(249))/px(52),0,3);
-    return 3;
+    return tool().hit(p);
 }
 void rounded(Graphics& g,RECT r,int rad,Color c){
     GraphicsPath b;
@@ -155,22 +172,25 @@ void rounded(Graphics& g,RECT r,int rad,Color c){
     b.CloseFigure();
     SolidBrush fill(c);g.FillPath(&fill,&b);
 }
-void label(Graphics& g,RECT r,const wstring& text,Color color,int size=14,bool bold=false,bool mono=false){
-    Font font(mono?L"Consolas":L"Microsoft JhengHei UI",(REAL)px(size),bold?FontStyleBold:FontStyleRegular,UnitPixel);
-    Font fallback(L"Segoe UI",(REAL)px(size),FontStyleRegular,UnitPixel);
+void label(Graphics& g,RECT r,const wstring& text,Color color,int size=14,bool bold=false,bool mono=false,float zoom=scale){
+    const REAL fontSize=REAL(int(size*zoom+0.5f));
+    Font font(mono?L"Consolas":L"Microsoft JhengHei UI",fontSize,bold?FontStyleBold:FontStyleRegular,UnitPixel);
+    Font fallback(L"Segoe UI",fontSize,FontStyleRegular,UnitPixel);
     SolidBrush b(color);StringFormat format;
     format.SetAlignment(StringAlignmentCenter);format.SetLineAlignment(StringAlignmentCenter);
     format.SetFormatFlags(StringFormatFlagsNoWrap);
     g.DrawString(text.c_str(),-1,font.IsAvailable()?&font:&fallback,
         RectF((REAL)r.left,(REAL)r.top,(REAL)width(r),(REAL)height(r)),&format,&b);
 }
-void panel(Graphics& g,RECT r){
+void panel(Graphics& g,RECT r,float zoom=scale){
+    auto px=[zoom](int n){return int(n*zoom+0.5f);};
     RECT shadow=r;InflateRect(&shadow,px(3),px(3));OffsetRect(&shadow,0,px(2));
     rounded(g,shadow,px(17),Color(60,0,0,0));rounded(g,r,px(14),ink);
 }
-void toolbar(Graphics& g){
-    auto t=tool();panel(g,t);
-    int x=t.left,y=t.top,hover=action(sel.p);
+void toolbar(Graphics& g,const ToolbarLayout& layout){
+    auto px=[&](int n){return layout.pixels(n);};
+    auto t=layout.bounds;panel(g,t,layout.zoom);
+    int x=t.left,y=t.top,hover=layout.hit(sel.p);
     auto tile=[&](int a,int b,int top=7,int h=42){return box(x+px(a),y+px(top),px(b),px(h));};
     rounded(g,tile(7,118),px(9),hover==1?Color(158,255,233):mint);
     rounded(g,tile(132,114),px(9),hover==2?Color(70,71,88):Color(37,53,71));
@@ -178,18 +198,18 @@ void toolbar(Graphics& g){
     for(int i=0;i<4;i++){
         RECT btn=tile(251+52*i,48);
         if(hover==i+4 || penMode==i+1)rounded(g,btn,px(8),Color(46,69,88));
-        label(g,btn,names[i],penMode==i+1?mint:white,14,true);
+        label(g,btn,names[i],penMode==i+1?mint:white,14,true,false,layout.zoom);
     }
     if(hover==3)rounded(g,tile(459,42),px(9),Color(52,68,84));
-    Pen camera(ink,2*scale);
+    Pen camera(ink,2*layout.zoom);
     g.DrawRectangle(&camera,x+px(20),y+px(22),px(18),px(13));
     g.DrawEllipse(&camera,x+px(26),y+px(25),px(6),px(6));
     g.DrawLine(&camera,x+px(26),y+px(19),x+px(32),y+px(19));
-    label(g,tile(40,42),L"截圖",ink,15,true);
-    label(g,tile(78,44),L"Enter",ink,12,false,true);
+    label(g,tile(40,42),L"截圖",ink,15,true,false,layout.zoom);
+    label(g,tile(78,44),L"Enter",ink,12,false,true,layout.zoom);
     SolidBrush dot(red);g.FillEllipse(&dot,x+px(149),y+px(21),px(14),px(14));
-    label(g,tile(169,46),L"錄影",white,15,true);label(g,tile(212,22),L"R",dim,15,false,true);
-    Pen cross(dim,2*scale);
+    label(g,tile(169,46),L"錄影",white,15,true,false,layout.zoom);label(g,tile(212,22),L"R",dim,15,false,true,layout.zoom);
+    Pen cross(dim,2*layout.zoom);
     g.DrawLine(&cross,x+px(474),y+px(22),x+px(486),y+px(34));
     g.DrawLine(&cross,x+px(474),y+px(34),x+px(486),y+px(22));
 }
@@ -224,18 +244,20 @@ void paintSelection(){
     auto m=monitor({r.left,r.top});
     RECT size=box(fit(r.left,m.left,m.right-px(142)),r.top>=m.top+px(42)?r.top-px(40):r.top+px(9),px(142),px(30));
     if(sel.drag==Selection::Idle){
-        RECT overlap,t=tool();if(IntersectRect(&overlap,&size,&t))OffsetRect(&size,0,px(50));
+        RECT overlap,t=tool().bounds;if(IntersectRect(&overlap,&size,&t))OffsetRect(&size,0,px(50));
     }
     rounded(g,size,px(7),ink);
     label(g,size,std::to_wstring(width(r))+L" × "+std::to_wstring(height(r))+L" px",mint,14,true,true);
     if(sel.drag==Selection::Idle && !drawing){
-        toolbar(g);
-        auto t=tool();
+        auto layout=tool();
+        toolbar(g,layout);
+        auto t=layout.bounds;
         if(soundMode){
+            auto px=[&](int n){return layout.pixels(n);};
             RECT audio=box(t.left,t.top-px(31),px(184),px(27));
-            if(audio.top<0)OffsetRect(&audio,0,px(90));
+            if(audio.top<monitor({t.left,t.top}).top)OffsetRect(&audio,0,px(90));
             rounded(g,audio,px(7),ink);
-            label(g,audio,wstring(L"錄音  /  ")+audioNames[soundMode],mint,13,true);
+            label(g,audio,wstring(L"錄音  /  ")+audioNames[soundMode],mint,13,true,false,layout.zoom);
         }
     }
 }
