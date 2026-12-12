@@ -1,0 +1,125 @@
+// Exercise the real selection handlers and PNG encoder with an isolated clipboard
+// and Pictures folder. Never replace the desktop user's clipboard in tests.
+#define NOMINMAX
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <shlobj.h>
+#include <cassert>
+#include <crtdbg.h>
+#include <filesystem>
+#include <string>
+namespace fake {
+    std::filesystem::path root;
+    HGLOBAL image=nullptr;
+    HWND owner=nullptr;
+    int lookups=0,copies=0,warnings=0;
+    bool busy=false,denySave=false;
+    int modifier=0;
+    BOOL open(HWND window){if(busy)return FALSE;owner=window;return TRUE;}
+    BOOL empty(){if(image)GlobalFree(image);image=nullptr;return TRUE;}
+    HANDLE put(UINT format,HANDLE data){
+        assert(format==CF_DIB);++copies;image=data;return data;
+    }
+    HRESULT folder(REFKNOWNFOLDERID id,DWORD,HANDLE,PWSTR* path){
+        assert(id==FOLDERID_Pictures);++lookups;
+        if(denySave)return E_ACCESSDENIED;
+        auto bytes=(root.native().size()+1)*sizeof(wchar_t);
+        *path=(PWSTR)CoTaskMemAlloc(bytes);assert(*path);
+        memcpy(*path,root.c_str(),bytes);return S_OK;
+    }
+}
+#define OpenClipboard fake::open
+#define EmptyClipboard fake::empty
+#define SetClipboardData fake::put
+#define CloseClipboard() ((void)0)
+#define GetClipboardOwner() fake::owner
+#define SHGetKnownFolderPath fake::folder
+#define MessageBoxW(...) (++fake::warnings)
+#define Shell_NotifyIconW(...) ((void)0)
+#define GetKeyState(k) (fake::modifier==(k)?-1:0)
+#include "main.cpp"
+
+void selectSample(){
+    assert(mode==Ready);
+    mode=Select;
+    desk=box(0,0,800,480);
+    desktop.init(800,480);canvas.init(800,480);
+    { Graphics g(desktop.dc); g.Clear(Color(255,255,255)); }
+    sel.init(800,480,{0,0});sel.r=box(100,60,480,160);
+    marks={{3,{110,80},{150,120}}};
+}
+void press(int keyCode,int mod=0){
+    fake::modifier=mod;
+    procedure(wnd,WM_KEYDOWN,keyCode,0);
+    fake::modifier=0;
+}
+void clickTool(int center){
+    auto bar=tool();
+    int x=bar.bounds.left+bar.pixels(center),y=bar.bounds.top+bar.pixels(28);
+    procedure(wnd,WM_LBUTTONDOWN,0,MAKELPARAM(x,y));
+}
+void assertImage(){
+    auto header=(BITMAPINFOHEADER*)GlobalLock(fake::image);
+    assert(header && header->biWidth==480 && header->biHeight==160);
+    auto data=(DWORD*)(header+1);
+    assert((data[(159-30)*480+20]&0xffffff)==0x0c1117);
+    assert((data[(159-130)*480+20]&0xffffff)==0xffffff);
+    GlobalUnlock(fake::image);
+}
+void checkOneFile(){
+    auto dir=fake::root/L"QuickShot";
+    int n=0;
+    for(auto& f:fs::directory_iterator(dir)){
+        assert(f.path().extension()==L".png");++n;
+        {
+            Bitmap b(f.path().c_str());Color c;
+            assert(b.GetWidth()==480 && b.GetHeight()==160);
+            assert(b.GetPixel(20,30,&c)==Ok && c.GetValue()==0xff0c1117);
+            assert(b.GetPixel(20,130,&c)==Ok && c.GetValue()==0xffffffff);
+        }
+        fs::remove(f.path());
+    }
+    assert(n==1);
+    fs::remove(dir);
+}
+int main(){
+    _set_error_mode(_OUT_TO_STDERR);
+    GdiplusStartupInput input;ULONG_PTR token;
+    assert(GdiplusStartup(&token,&input,nullptr)==Ok);
+    wnd=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    assert(wnd);
+    fake::root=fs::current_path()/(L"output-test-"+std::to_wstring(GetCurrentProcessId()));
+    assert(fs::create_directory(fake::root));
+    for(int i=0;i<3;i++){
+        ui::current=ui::Language(i);
+        selectSample();press(VK_RETURN);
+        assert(mode==Ready && pending && fake::copies==3*i+1);assertImage();
+        selectSample();press('C',VK_CONTROL);
+        assert(mode==Ready && pending && fake::copies==3*i+2);assertImage();
+        selectSample();clickTool(66);
+        assert(mode==Ready && pending && fake::copies==3*i+3);assertImage();
+        assert(fake::lookups==0 && fs::is_empty(fake::root));
+    }
+    puts("Copy button, Enter and Ctrl+C in 3 languages: 9 copies, 0 path lookups, 0 files");
+    fake::busy=true;selectSample();press(VK_RETURN);
+    assert(fake::warnings==1 && mode==Select && sel.valid() && !fake::lookups);
+    press(VK_ESCAPE);assert(fs::is_empty(fake::root) && mode==Ready);
+    fake::busy=false;
+    fake::denySave=true;saveLast();
+    assert(fake::warnings==2 && pending && fs::is_empty(fake::root));
+    fake::denySave=false;saveLast();checkOneFile();
+    assert(!pending);saveLast();assert(fs::is_empty(fake::root));
+    selectSample();clickTool(181);checkOneFile();
+    selectSample();press('S',VK_CONTROL);checkOneFile();
+    selectSample();press(VK_RETURN,VK_SHIFT);checkOneFile();
+    assert(fake::copies==9);assertImage();
+    selectSample();press(VK_RETURN);assert(pending);
+    procedure(wnd,WM_DESTROYCLIPBOARD,0,0);assert(!pending);
+    saveLast();assert(fs::is_empty(fake::root));
+    selectSample();press(VK_RETURN);assert(pending);
+    fake::owner=nullptr;saveLast();assert(!pending && fs::is_empty(fake::root));
+    puts("Busy clipboard, cancel, save retry, tray, Save, Ctrl+S, Shift+Enter, mask pixels and clipboard replacement OK");
+    fake::empty();fs::remove(fake::root);
+    DestroyWindow(wnd);GdiplusShutdown(token);
+}

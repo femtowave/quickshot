@@ -1,6 +1,24 @@
 #define QUICKSHOT_TEST
 #include "main.cpp"
 #include <cassert>
+void testLanguages(){
+    assert(ui::resolve(L"",0x0409)==ui::English);
+    for(auto id:{0x0404,0x0c04,0x1404})assert(ui::resolve(L"unknown",id)==ui::Traditional);
+    for(auto id:{0x0804,0x1004})assert(ui::resolve(L"",id)==ui::Simplified);
+    const wchar_t* expected[]={L"Copy",L"複製",L"复制"};
+    for(int i=0;i<ui::Count;i++){
+        assert(ui::resolve(ui::tags[i],0x0409)==i);
+        assert(applyPreference(300+i,false));
+        assert(!wcscmp(ui::snap(),expected[i]));
+        mode=Record;assert(!applyPreference(300+(i+1)%ui::Count,false));mode=Ready;
+        assert(ui::current==i);
+        assert(wcsstr(ui::failed(),L"%08X"));
+        for(int k=0;k<4;k++)assert(wcslen(audioName(k))>0);
+    }
+    assert(!applyPreference(303,false));
+    ui::current=ui::English;
+    puts("Language selection, fallback and recording lock OK");
+}
 void testPreferences(){
     for(int i=0;i<4;++i){assert(applyPreference(100+i,false));assert(soundMode==i);}
     mode=Record;assert(!applyPreference(100,false));assert(soundMode==3);mode=Ready;
@@ -32,8 +50,8 @@ void testSelection(){
     s.begin({781,580},6);s.end({781,580});assert(!s.valid());
 }
 void testToolbarFit(){
-    const int centers[]={66,189,275,327,379,431,480};
-    const int actions[]={1,2,4,5,6,7,3};
+    const int centers[]={66,181,293,379,431,483,535,584};
+    const int actions[]={1,8,2,4,5,6,7,3};
     for(int w:{640,768,1080,1366,1920,3840}){
         for(float zoom:{1.f,1.25f,1.5f,1.75f,2.f,2.25f,2.5f,3.f}){
             for(int x:{-w,0,1920}){
@@ -42,9 +60,9 @@ void testToolbarFit(){
                     auto layout=layoutToolbar(r,m,zoom);
                     auto t=layout.bounds;
                     assert(t.left>=m.left && t.right<=m.right && t.top>=m.top && t.bottom<=m.bottom);
-                    if(w>=534*zoom)assert(layout.zoom==zoom);
+                    if(w>=638*zoom)assert(layout.zoom==zoom);
                     int y=t.top+layout.pixels(28);
-                    for(int i=0;i<7;i++)
+                    for(int i=0;i<8;i++)
                         assert(layout.hit({t.left+layout.pixels(centers[i]),y})==actions[i]);
                     assert(!layout.hit({t.left-1,y}) && !layout.hit({t.right,y}));
                 }
@@ -97,11 +115,17 @@ void testUi(){
     }
     paintSelection();GdiFlush();canvas.save(L"idle.png");
     sel.begin({99,66},6);sel.end({740,358});marks.push_back({1,{570,126},{492,201}});paintSelection();GdiFlush();canvas.save(L"ui.png");
+    soundMode=3;
+    for(int i=0;i<ui::Count;i++){
+        ui::current=ui::Language(i);
+        paintSelection();GdiFlush();canvas.save(wstring(ui::tags[i])+L"-selection.png");
+    }
+    soundMode=0;ui::current=ui::English;
     auto layout=tool();
     auto t=layout.bounds;
-    const int centers[]={66,189,275,327,379,431,480};
-    const int actions[]={1,2,4,5,6,7,3};
-    for(int i=0;i<7;i++)
+    const int centers[]={66,181,293,379,431,483,535,584};
+    const int actions[]={1,8,2,4,5,6,7,3};
+    for(int i=0;i<8;i++)
         assert(action({t.left+layout.pixels(centers[i]),t.top+layout.pixels(28)})==actions[i]);
     marks.push_back({3,{170,130},{230,180}});
     Surface saved;saved.crop(desktop,sel.r);
@@ -178,12 +202,13 @@ void testMix(){
 }
 
 int main(){
+    _set_error_mode(_OUT_TO_STDERR);
     CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR token;
     Gdiplus::GdiplusStartup(&token,&input,nullptr);
     try{
-        testPreferences();testSelection();testToolbarFit();testBadges();testUi();puts("UI rendering and button targets OK");
+        testLanguages();testPreferences();testSelection();testToolbarFit();testBadges();testUi();puts("UI rendering and button targets OK");
         testMix();testFrameTimer();
         check(MFStartup(MF_VERSION));
         Surface s,c;

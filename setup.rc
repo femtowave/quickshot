@@ -1,0 +1,21 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "version.rc"
+10 RCDATA "QuickShotSetup.msi"
+20 DIALOGEX 0,0,286,172
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU | WS_POPUP
+CAPTION "QuickShot"
+FONT 10,"Segoe UI"
+BEGIN
+    ICON 1, 50, 13, 12, 24, 24
+    LTEXT "QuickShot   1.2.1", 51, 44, 10, 230, 12
+    LTEXT "", 52, 44, 24, 230, 14
+    CONTROL "", 53, "Static", SS_ETCHEDHORZ, 12, 43, 262, 1
+    AUTORADIOBUTTON "English", 100, 16, 54, 78, 16, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "繁體中文", 101, 103, 54, 79, 16
+    AUTORADIOBUTTON "简体中文", 102, 190, 54, 79, 16
+    LTEXT "", 54, 15, 81, 258, 42, WS_GROUP
+    CONTROL "", 55, "Static", SS_ETCHEDHORZ, 12, 129, 262, 1
+    DEFPUSHBUTTON "", IDOK, 120, 139, 78, 22
+    PUSHBUTTON "", IDCANCEL, 204, 139, 70, 22
+END

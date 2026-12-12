@@ -1,5 +1,7 @@
 #include "selection.h"
+#include "language.h"
 #include <shellapi.h>
+#include <memory>
 using namespace Gdiplus;
 
 namespace {
@@ -12,6 +14,9 @@ NOTIFYICONDATAW tray={};
 RECT desk;
 Selection sel;
 Surface desktop,canvas;
+// Keep only the cropped, annotated image, and only while we own the clipboard.
+std::shared_ptr<Surface> pending;
+enum class Output { Clipboard, File };
 Recording rec;
 enum Mode {Ready,Select,Record,Finishing};
 Mode mode=Ready;
@@ -31,8 +36,11 @@ const Shortcut choices[]={
     {MOD_ALT|MOD_SHIFT,'S',L"Alt + Shift + S"},
     {MOD_CONTROL|MOD_ALT,'Q',L"Ctrl + Alt + Q"},
     {0,VK_F8,L"F8"}};
-const wchar_t* audioNames[]={L"無聲",L"電腦聲音",L"麥克風",L"電腦＋麥克風"};
-const wchar_t* prefKey=L"Software\\QuickShot";
+const wchar_t* audioName(int i){
+    static constexpr ui::Phrase names[]={ui::silent,ui::systemAudio,ui::microphone,ui::mixed};
+    return names[i]();
+}
+const wchar_t* prefKey=ui::settings;
 void saveKey(){
     DWORD v=(DWORD)preferred;
     RegSetKeyValueW(HKEY_CURRENT_USER,prefKey,L"Hotkey",REG_DWORD,&v,sizeof(v));
@@ -55,7 +63,7 @@ void setupKey(){
     DWORD val=0,len=sizeof(val);
     if(RegGetValueW(HKEY_CURRENT_USER,prefKey,L"Hotkey",RRF_RT_REG_DWORD,nullptr,&val,&len)==ERROR_SUCCESS && val<5)
         preferred=val;
-    if(!bindKey(preferred) && !bindKey(1) && !bindKey(2) && !bindKey(3))key=L"點選系統匣圖示";
+    if(!bindKey(preferred) && !bindKey(1) && !bindKey(2) && !bindKey(3))key=ui::trayHint();
     SetTimer(wnd,2,4000,nullptr);
 }
 
@@ -138,14 +146,15 @@ struct ToolbarLayout {
         if(!PtInRect(&bounds,p))return 0;
         int dx=p.x-bounds.left;
         if(dx<pixels(129))return 1;
-        if(dx<pixels(249))return 2;
-        for(int i=0;i<4;i++)if(dx<pixels(249+52*(i+1)))return 4+i;
+        if(dx<pixels(233))return 8; // Save
+        if(dx<pixels(353))return 2;
+        for(int i=0;i<4;i++)if(dx<pixels(353+52*(i+1)))return 4+i;
         return 3;
     }
 };
 ToolbarLayout layoutToolbar(RECT r,RECT m,float dpiScale){
     // Fit the entire strip, including both margins, on the selection's monitor.
-    constexpr int strip=508,bar=56,margin=13;
+    constexpr int strip=612,bar=56,margin=13;
     // Keep the zoom stable as the user drags. Limit both rows and their
     // margins to a third of the screen on short, high-DPI displays.
     constexpr int badgeHeight=30,badgeGap=7,rows=2*margin+bar+badgeGap+badgeHeight;
@@ -207,10 +216,12 @@ void label(Graphics& g,RECT r,const wstring& text,Color color,int size=14,bool b
     auto draw=[&](const Font& font){
         return font.IsAvailable() && g.DrawString(text.c_str(),-1,&font,bounds,&format,&b)==Ok;
     };
-    if(draw(Font(mono?L"Consolas":L"Microsoft JhengHei UI",fontSize,
+    const auto face=ui::current==ui::English?L"Segoe UI":
+        ui::current==ui::Simplified?L"Microsoft YaHei UI":L"Microsoft JhengHei UI";
+    if(draw(Font(mono?L"Consolas":face,fontSize,
                  bold?FontStyleBold:FontStyleRegular,UnitPixel)))return;
     if(draw(Font(L"Segoe UI",fontSize,FontStyleRegular,UnitPixel)))return;
-    if((mono || bold) && draw(Font(L"Microsoft JhengHei UI",fontSize,FontStyleRegular,UnitPixel)))return;
+    if((mono || bold) && draw(Font(face,fontSize,FontStyleRegular,UnitPixel)))return;
     draw(Font(FontFamily::GenericSansSerif(),fontSize,FontStyleRegular,UnitPixel));
 }
 void panel(Graphics& g,RECT r,float zoom=scale){
@@ -224,25 +235,29 @@ void toolbar(Graphics& g,const ToolbarLayout& layout){
     int x=t.left,y=t.top,hover=layout.hit(sel.p);
     auto tile=[&](int a,int b,int top=7,int h=42){return box(x+px(a),y+px(top),px(b),px(h));};
     rounded(g,tile(7,118),px(9),hover==1?Color(158,255,233):mint);
-    rounded(g,tile(132,114),px(9),hover==2?Color(70,71,88):Color(37,53,71));
-    const wchar_t* names[]={L"箭頭",L"方框",L"遮蓋",L"復原"};
+    rounded(g,tile(132,98),px(9),hover==8?Color(58,85,100):Color(37,53,71));
+    rounded(g,tile(236,114),px(9),hover==2?Color(70,71,88):Color(37,53,71));
+    bool english=ui::current==ui::English;
+    const wchar_t* names[]={ui::arrow(),ui::box(),ui::mask(),ui::undo()};
     for(int i=0;i<4;i++){
-        RECT btn=tile(251+52*i,48);
+        RECT btn=tile(355+52*i,48);
         if(hover==i+4 || penMode==i+1)rounded(g,btn,px(8),Color(46,69,88));
-        label(g,btn,names[i],penMode==i+1?mint:white,14,true,false,layout.zoom);
+        label(g,btn,names[i],penMode==i+1?mint:white,english?12:14,true,false,layout.zoom);
     }
-    if(hover==3)rounded(g,tile(459,42),px(9),Color(52,68,84));
+    if(hover==3)rounded(g,tile(563,42),px(9),Color(52,68,84));
     Pen camera(ink,2*layout.zoom);
     g.DrawRectangle(&camera,x+px(20),y+px(22),px(18),px(13));
     g.DrawEllipse(&camera,x+px(26),y+px(25),px(6),px(6));
     g.DrawLine(&camera,x+px(26),y+px(19),x+px(32),y+px(19));
-    label(g,tile(40,42),L"截圖",ink,15,true,false,layout.zoom);
+    label(g,tile(39,43),ui::snap(),ink,english?13:15,true,false,layout.zoom);
     label(g,tile(78,44),L"Enter",ink,12,false,true,layout.zoom);
-    SolidBrush dot(red);g.FillEllipse(&dot,x+px(149),y+px(21),px(14),px(14));
-    label(g,tile(169,46),L"錄影",white,15,true,false,layout.zoom);label(g,tile(212,22),L"R",dim,15,false,true,layout.zoom);
+    label(g,tile(134,43),ui::saveButton(),white,english?13:15,true,false,layout.zoom);
+    label(g,tile(174,55),L"Ctrl+S",dim,12,false,true,layout.zoom);
+    SolidBrush dot(red);g.FillEllipse(&dot,x+px(253),y+px(21),px(14),px(14));
+    label(g,tile(269,56),ui::record(),white,english?13:15,true,false,layout.zoom);label(g,tile(324,21),L"R",dim,15,false,true,layout.zoom);
     Pen cross(dim,2*layout.zoom);
-    g.DrawLine(&cross,x+px(474),y+px(22),x+px(486),y+px(34));
-    g.DrawLine(&cross,x+px(474),y+px(34),x+px(486),y+px(22));
+    g.DrawLine(&cross,x+px(578),y+px(22),x+px(590),y+px(34));
+    g.DrawLine(&cross,x+px(578),y+px(34),x+px(590),y+px(22));
 }
 void paintSelection(){
     int w=desktop.w,h=desktop.h;
@@ -257,8 +272,8 @@ void paintSelection(){
         int x=(m.left+m.right-px(398))/2,y=m.top+px(37);
         panel(g,box(x,y,px(398),px(54)));
         label(g,box(x+px(12),y,px(105),px(54)),L"QuickShot",mint,17,true);
-        label(g,box(x+px(120),y,px(176),px(54)),L"拖曳框選截圖或錄影範圍",white,14);
-        label(g,box(x+px(298),y,px(92),px(54)),L"Esc 取消",dim,13);
+        label(g,box(x+px(120),y,px(176),px(54)),ui::select(),white,14);
+        label(g,box(x+px(298),y,px(92),px(54)),ui::cancel(),dim,13);
         Pen guide(Color(130,132,252,228),1.0f);
         g.DrawLine(&guide,sel.p.x,0,sel.p.x,h);g.DrawLine(&guide,0,sel.p.y,w,sel.p.y);
         return;
@@ -287,7 +302,7 @@ void paintSelection(){
         toolbar(g,layout);
         if(soundMode){
             rounded(g,badges.audio,layout.pixels(7),ink);
-            label(g,badges.audio,wstring(L"錄音  /  ")+audioNames[soundMode],mint,13,true,false,layout.zoom);
+            label(g,badges.audio,wstring(ui::audioBadge())+audioName(soundMode),mint,13,true,false,layout.zoom);
         }
     }
 }
@@ -295,8 +310,8 @@ void paintRecording(){
     Graphics g(canvas.dc);g.SetSmoothingMode(SmoothingModeAntiAlias);g.Clear(ink);
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
     if(!rec.ready && mode==Record){
-        label(g,box(0,0,px(190),px(48)),L"正在啟動錄影…",dim);
-        label(g,box(px(190),0,px(82),px(48)),L"停止",red,14,true);return;
+        label(g,box(0,0,px(190),px(48)),ui::starting(),dim);
+        label(g,box(px(190),0,px(82),px(48)),ui::stop(),red,14,true);return;
     }
     bool paused=rec.paused;
     unsigned secs=rec.ms/1000;
@@ -304,11 +319,11 @@ void paintRecording(){
     SolidBrush dot(paused?dim:red);
     g.FillEllipse(&dot,px(15),px(19),px(10),px(10));
     label(g,box(px(29),0,px(88),px(48)),timing,white,16,true,true);
-    if(mode==Finishing){label(g,box(px(119),0,px(155),px(48)),L"正在儲存 MP4…",dim);return;}
+    if(mode==Finishing){label(g,box(px(119),0,px(155),px(48)),ui::saving(),dim);return;}
     rounded(g,box(px(122),px(6),px(61),px(36)),px(8),Color(42,61,79));
-    label(g,box(px(122),0,px(61),px(48)),paused?L"繼續":L"暫停",white,14,true);
+    label(g,box(px(122),0,px(61),px(48)),paused?ui::resume():ui::pause(),white,ui::current==ui::English?13:14,true);
     rounded(g,box(px(190),px(6),px(82),px(36)),px(8),red);
-    label(g,box(px(190),0,px(82),px(48)),L"■  停止",ink,14,true);
+    label(g,box(px(190),0,px(82),px(48)),ui::stopButton(),ink,14,true);
 }
 void dismiss(){
     mode=Ready;
@@ -331,31 +346,49 @@ void begin(){
         SetWindowPos(wnd,HWND_TOPMOST,desk.left,desk.top,width(desk),height(desk),SWP_SHOWWINDOW);
         scale=GetDpiForWindow(wnd)/96.f;
         SetForegroundWindow(wnd);SetFocus(wnd);InvalidateRect(wnd,nullptr,FALSE);
-    }catch(...){dismiss();warn(L"無法擷取桌面。請確認螢幕已解鎖，並有足夠的記憶體。");}
+    }catch(...){dismiss();warn(ui::noDesktop());}
 }
-void picture(bool toClipboard=true){
+bool savePng(const std::shared_ptr<Surface>& shot){
+    try{
+        auto name=filename(false);
+        shot->save(name);
+        notify(ui::saved(),name);
+        return true;
+    }catch(...){warn(ui::saveFailed());return false;}
+}
+void saveLast(){
+    if(mode!=Ready || !pending)return;
+    if(GetClipboardOwner()!=wnd){pending.reset();return;}
+    auto shot=pending;
+    if(savePng(shot) && pending==shot)pending.reset();
+}
+void picture(Output output){
     if(mode!=Select || !sel.valid())return;
     try{
-        Surface shot;shot.crop(desktop,sel.r);
+        auto shot=std::make_shared<Surface>();
+        shot->crop(desktop,sel.r);
         if(!marks.empty()){
-            Graphics g(shot.dc);g.SetSmoothingMode(SmoothingModeAntiAlias);
+            Graphics g(shot->dc);g.SetSmoothingMode(SmoothingModeAntiAlias);
             drawMarks(g,-sel.r.left,-sel.r.top);
         }
-        GdiFlush();dismiss();
-        bool copied=toClipboard && shot.copy(wnd);
-        try{
-            wstring name=filename(false);
-            shot.save(name);
-            notify(copied?L"截圖已複製並儲存":toClipboard?L"已儲存 PNG，剪貼簿忙碌中":L"截圖已儲存",name);
-        }catch(...){warn(copied?L"截圖已複製，但無法儲存 PNG。請檢查圖片資料夾。":L"無法複製或儲存截圖，請檢查剪貼簿與圖片資料夾。");}
-    }catch(...){dismiss();warn(L"無法擷取此區域。");}
+        GdiFlush();
+        if(output==Output::File){
+            if(savePng(shot))dismiss();
+            return;
+        }
+        // Never fall back to writing a file. Keep the selection on failure.
+        if(!shot->copy(wnd)){warn(ui::clipboardBusy());return;}
+        pending=std::move(shot);
+        dismiss();
+        notify(ui::copied(),ui::pasteHint());
+    }catch(...){warn(ui::noArea());}
 }
 void record(){
     if(mode!=Select || !sel.valid())return;
-    if(!marks.empty()){warn(L"標記和遮蓋只適用於截圖。為避免錄出原始畫面，請先復原全部標記再錄影。");return;}
+    if(!marks.empty()){warn(ui::marksWarning());return;}
     RECT area=sel.r;int w=width(area),h=height(area);
     if(w<32 || h<32 || w>4096 || h>4096 || 1LL*((w+1)&~1)*((h+1)&~1)>4096LL*2160){
-        warn(L"錄影範圍最小 32 × 32，單邊上限 4096 像素，總像素上限 4096 × 2160。請調整範圍。");return;
+        warn(ui::areaLimit());return;
     }
     auto m=monitor({area.right-1,area.bottom-1});
     OffsetRect(&m,desk.left,desk.top);OffsetRect(&area,desk.left,desk.top);
@@ -379,12 +412,12 @@ void record(){
         RECT ctl=box(x,y,tw,th),common;
         if(excluded || !IntersectRect(&common,&ctl,&area)){
             ShowWindow(wnd,SW_SHOWNOACTIVATE);InvalidateRect(wnd,nullptr,FALSE);UpdateWindow(wnd);
-        }else notify(L"正在錄影",L"從系統匣停止錄影，或按 "+key);
+        }else notify(ui::recording(),ui::stopHint()+key);
         pauseKey=RegisterHotKey(wnd,PauseId,MOD_ALT|MOD_NOREPEAT,'P')!=FALSE;
-        if(!pauseKey)notify(L"Alt + P 已被占用",L"請用控制列或系統匣暫停。");
+        if(!pauseKey)notify(ui::pauseBusy(),ui::pauseHint());
         SetTimer(wnd,1,200,nullptr);
         rec.start(wnd,area,name,withCursor,soundMode);
-    }catch(...){dismiss();warn(L"錄影初始化失敗，請檢查影片資料夾。");}
+    }catch(...){dismiss();warn(ui::initFailed());}
 }
 void pauseRec(){
     if(mode==Record && rec.ready){rec.paused=!rec.paused;InvalidateRect(wnd,nullptr,FALSE);}
@@ -400,6 +433,13 @@ void trigger(){
 }
 bool applyPreference(int id,bool persist=true){
     if(mode!=Ready)return false;
+    if(id>=300 && id<300+ui::Count){
+        auto lang=ui::Language(id-300);
+        if(persist && !ui::save(lang))return false;
+        ui::current=lang;
+        if(binding<0)key=ui::trayHint();
+        return true;
+    }
     if(id>=100 && id<104){soundMode=id-100;return true;}
     if(id>=200 && id<205){
         if(!bindKey(id-200))return false;
@@ -412,46 +452,63 @@ bool applyPreference(int id,bool persist=true){
 void menu(){
     HMENU list=CreatePopupMenu();
     if(mode==Record){
-        AppendMenuW(list,MF_STRING,1,(L"停止並儲存\t"+key).c_str());
-        AppendMenuW(list,MF_STRING,2,rec.paused?L"繼續錄影":L"暫停錄影");
+        AppendMenuW(list,MF_STRING,1,(ui::stopSave()+key).c_str());
+        AppendMenuW(list,MF_STRING,2,rec.paused?ui::resumeRec():ui::pauseRec());
     }else if(mode!=Finishing)
-        AppendMenuW(list,MF_STRING,1,((mode==Ready?L"框選截圖或錄影\t":L"取消框選\t")+key).c_str());
+        AppendMenuW(list,MF_STRING,1,((mode==Ready?ui::captureArea():ui::cancelArea())+key).c_str());
     AppendMenuW(list,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(list,MF_STRING,3,L"開啟截圖資料夾");
-    AppendMenuW(list,MF_STRING,4,L"開啟錄影資料夾");
-    AppendMenuW(list,MF_STRING|(withCursor?MF_CHECKED:0)|(mode==Ready?0:MF_GRAYED),5,L"錄影包含滑鼠指標");
+    if(mode==Ready && pending && GetClipboardOwner()==wnd)
+        AppendMenuW(list,MF_STRING,8,ui::saveLast());
+    AppendMenuW(list,MF_STRING,3,ui::openPictures());
+    AppendMenuW(list,MF_STRING,4,ui::openVideos());
+    AppendMenuW(list,MF_STRING|(withCursor?MF_CHECKED:0)|(mode==Ready?0:MF_GRAYED),5,ui::showCursor());
     AppendMenuW(list,MF_SEPARATOR,0,nullptr);
     HMENU audioMenu=CreatePopupMenu(),keys=CreatePopupMenu();
-    for(int i=0;i<4;i++)AppendMenuW(audioMenu,MF_STRING|(soundMode==i?MF_CHECKED:0),100+i,audioNames[i]);
+    for(int i=0;i<4;i++)AppendMenuW(audioMenu,MF_STRING|(soundMode==i?MF_CHECKED:0),100+i,audioName(i));
     for(int i=0;i<5;i++)AppendMenuW(keys,MF_STRING|(preferred==i?MF_CHECKED:0),200+i,choices[i].name);
     UINT flags=MF_POPUP|(mode==Ready?0:MF_GRAYED);
-    AppendMenuW(list,flags,(UINT_PTR)audioMenu,(wstring(L"錄音  ·  ")+audioNames[soundMode]).c_str());
-    AppendMenuW(list,flags,(UINT_PTR)keys,(L"快捷鍵  ·  "+key).c_str());
-    AppendMenuW(list,MF_STRING,6,L"使用說明");
-    AppendMenuW(list,MF_STRING,7,L"結束 QuickShot");
+    AppendMenuW(list,flags,(UINT_PTR)audioMenu,(wstring(ui::audioMenu())+audioName(soundMode)).c_str());
+    AppendMenuW(list,flags,(UINT_PTR)keys,(ui::keyMenu()+key).c_str());
+    HMENU languages=CreatePopupMenu();
+    for(int i=0;i<ui::Count;i++)
+        AppendMenuW(languages,MF_STRING|(ui::current==i?MF_CHECKED:0),300+i,ui::names[i]);
+    AppendMenuW(list,flags,(UINT_PTR)languages,ui::language());
+    AppendMenuW(list,MF_STRING,6,ui::help());
+    AppendMenuW(list,MF_STRING,7,ui::exit());
     POINT pt;GetCursorPos(&pt);SetForegroundWindow(wnd);
     int id=TrackPopupMenu(list,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,wnd,nullptr);
     DestroyMenu(list);PostMessageW(wnd,WM_NULL,0,0);
     if(id==1)trigger();
     else if(id==2)pauseRec();
+    else if(id==8)saveLast();
     else if(id==3 || id==4){
         try{ShellExecuteW(nullptr,L"open",folder(id==4).c_str(),nullptr,nullptr,SW_SHOW);}
-        catch(...){warn(L"無法開啟資料夾。");}
+        catch(...){warn(ui::folderError());}
     }else if(id==5)withCursor=!withCursor;
+    else if(id>=300 && id<300+ui::Count){
+        if(applyPreference(id)){
+            if(binding<0){
+                wcsncpy_s(tray.szTip,(L"QuickShot   "+key).c_str(),_TRUNCATE);
+                tray.uFlags=NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);
+            }
+            notify(ui::language(),ui::names[ui::current]);
+        }else if(mode==Ready)warn(ui::preferenceError());
+    }
     else if((id>=100 && id<104)||(id>=200 && id<205)){
         if(applyPreference(id)){
-            if(id>=200)notify(L"快捷鍵已設定",key);
-            else notify(L"錄音來源已設定",audioNames[soundMode]);
-        }else if(mode==Ready)warn(L"這組快捷鍵已被占用，仍使用 "+key);
+            if(id>=200)notify(ui::keyChanged(),key);
+            else notify(ui::audioChanged(),audioName(soundMode));
+        }else if(mode==Ready)warn(ui::keyBusy()+key);
     }
-    else if(id==6)MessageBoxW(wnd,(L"QuickShot  1.1     免費 • 本機處理\n\n"+key+
-        L"    框選範圍 / 停止錄影\nEnter    複製並儲存 PNG\nShift + Enter    只儲存 PNG\nR    錄製 MP4（系統匣可選錄音）\nCtrl + Z    復原標記\nAlt + P    暫停 / 繼續（若快捷鍵可用）\nEsc 或右鍵    取消框選\n\n拖動邊框調整大小，方向鍵微調位置。\nCtrl + A 選取游標所在螢幕。").c_str(),L"QuickShot",MB_OK|MB_TOPMOST);
+    else if(id==6)MessageBoxW(wnd,(ui::helpTitle()+key+
+        ui::helpText()).c_str(),L"QuickShot",MB_OK|MB_TOPMOST);
     else if(id==7){quit=true;SendMessageW(wnd,WM_CLOSE,0,0);}
 }
 LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     POINT pt={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     if(msg==taskbar && taskbar){addIcon();return 0;}
     switch(msg){
+    case WM_DESTROYCLIPBOARD:pending.reset();return 0;
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
         PAINTSTRUCT ps;auto dc=BeginPaint(h,&ps);
@@ -468,23 +525,23 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     case WM_DISPLAYCHANGE:if(mode==Select)dismiss();else stop();return 0;
     case WM_TIMER:
-        if(wp==2 && mode==Ready && binding!=preferred && bindKey(preferred))notify(L"QuickShot 快捷鍵已恢復",key);
+        if(wp==2 && mode==Ready && binding!=preferred && bindKey(preferred))notify(ui::restored(),key);
         if(wp==1 && mode==Record)InvalidateRect(h,nullptr,FALSE);return 0;
     case Done:{
         rec.join();dismiss();
-        if((HRESULT)wp==E_ABORT){notify(L"已取消錄影",L"尚未擷取畫面");}
+        if((HRESULT)wp==E_ABORT){notify(ui::canceled(),ui::noFrames());}
         else if(FAILED((HRESULT)wp)){
-            wchar_t error[250];swprintf_s(error,L"錄影失敗 (0x%08X)。請檢查錄音裝置或改用無聲，並確認 Windows 媒體功能、儲存空間與錄影範圍。",(unsigned)wp);
+            wchar_t error[250];swprintf_s(error,ui::failed(),(unsigned)wp);
             wstring msgText=error,part=rec.result+L".part.mp4";
             if(rec.videoInputUnsupported)
-                msgText=L"無法設定 MP4 影片輸入格式 (0x80004001)。目前的媒體元件未實作此功能。請使用具備 Media Foundation 的 Windows 10 或 11。";
+                msgText=ui::inputError();
             if(GetFileAttributesW(part.c_str())!=INVALID_FILE_ATTRIBUTES)
-                msgText+=L"\n\n已保留部分檔案，可能無法播放。\n"+part;
+                msgText+=ui::partial()+part;
             warn(msgText);
         }else{
             unsigned lost=rec.dropped.load();
-            notify(lost?L"錄影已儲存，部分畫面未擷取":L"錄影已儲存",
-                   lost?L"略過 "+std::to_wstring(lost)+L" 幀。\n"+rec.result:rec.result);
+            notify(lost?ui::lostFrames():ui::videoSaved(),
+                   lost?ui::skippedPrefix()+std::to_wstring(lost)+ui::skippedSuffix()+rec.result:rec.result);
         }
         if(quit)DestroyWindow(h);return 0;}
     case WM_SETCURSOR:
@@ -504,7 +561,9 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     case WM_LBUTTONDOWN:
         if(mode==Select){
             int act=action(pt);
-            if(act==1)picture();else if(act==2)record();else if(act==3)dismiss();
+            if(act==1)picture(Output::Clipboard);
+            else if(act==8)picture(Output::File);
+            else if(act==2)record();else if(act==3)dismiss();
             else if(act>=4)editTool(act-3);
             else if(penMode && PtInRect(&sel.r,pt)){
                 marks.push_back({penMode,pt,pt});drawing=true;SetCapture(h);InvalidateRect(h,nullptr,FALSE);
@@ -532,7 +591,9 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(wp==VK_ESCAPE){dismiss();return 0;}
         if(sel.drag!=Selection::Idle || drawing)return 0;
         if(wp=='Z' && GetKeyState(VK_CONTROL)<0)editTool(4);
-        else if(wp==VK_RETURN)picture(GetKeyState(VK_SHIFT)>=0);
+        else if(wp==VK_RETURN)picture(GetKeyState(VK_SHIFT)<0?Output::File:Output::Clipboard);
+        else if(wp=='S' && GetKeyState(VK_CONTROL)<0)picture(Output::File);
+        else if(wp=='C' && GetKeyState(VK_CONTROL)<0)picture(Output::Clipboard);
         else if(wp=='R')record();
         else if(wp=='A' && GetKeyState(VK_CONTROL)<0)sel.r=monitor(sel.p);
         else if(sel.valid()){
@@ -545,7 +606,7 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(mode==Record || mode==Finishing){quit=true;stop();return 0;}
         DestroyWindow(h);return 0;
     case WM_DESTROY:
-        rec.join();if(binding>=0)UnregisterHotKey(h,10+binding);UnregisterHotKey(h,PauseId);
+        pending.reset();rec.join();if(binding>=0)UnregisterHotKey(h,10+binding);UnregisterHotKey(h,PauseId);
         Shell_NotifyIconW(NIM_DELETE,&tray);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(h,msg,wp,lp);
@@ -568,9 +629,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR args,int){
         0,0,1,1,nullptr,nullptr,instance,nullptr);
     if(!wnd)return 1;
     taskbar=RegisterWindowMessageW(L"TaskbarCreated");
+    ui::current=ui::load();
     setupKey();addIcon();
-    if(binding!=preferred)notify(L"QuickShot 快捷鍵已變更",wstring(choices[preferred].name)+L" 已被占用，請用 "+key+L"。原快捷鍵可用時會自動切回。");
-    else if(!wcsstr(args,L"/startup"))notify(L"QuickShot 已就緒",key+L" 框選，Enter 截圖，R 錄影。");
+    if(binding!=preferred)notify(ui::fallback(),wstring(choices[preferred].name)+ui::busyPrefix()+key+ui::busySuffix());
+    else if(!wcsstr(args,L"/startup"))notify(ui::ready(),key+ui::readyHint());
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
     GdiplusShutdown(token);CoUninitialize();if(lock)CloseHandle(lock);return 0;
