@@ -1,5 +1,25 @@
+#define QUICKSHOT_TEST
 #include "main.cpp"
 #include <cassert>
+void testPreferences(){
+    for(int i=0;i<4;++i){assert(applyPreference(100+i,false));assert(soundMode==i);}
+    mode=Record;assert(!applyPreference(100,false));assert(soundMode==3);mode=Ready;
+    assert(applyPreference(100,false));assert(soundMode==0);
+    assert(!applyPreference(104,false));
+    int first=-1,second=-1;
+    for(int i=0;i<5;++i){
+        if(first<0 && applyPreference(200+i,false)){first=i;continue;}
+        if(first>=0 && RegisterHotKey(nullptr,90,choices[i].mod|MOD_NOREPEAT,choices[i].vk)){second=i;break;}
+    }
+    if(first>=0 && second>=0){
+        assert(!applyPreference(200+second,false));assert(binding==first);
+        UnregisterHotKey(nullptr,90);
+        assert(applyPreference(200+second,false));assert(binding==second);
+        puts("Hotkey conflict and recovery OK");
+    }else puts("SKIP hotkey conflict test (busy)");
+    if(binding>=0)UnregisterHotKey(nullptr,10+binding);binding=-1;preferred=0;
+    puts("Audio preference switch and lock OK");
+}
 void testSelection(){
     Selection s;s.init(800,600,{0,0});
     s.begin({799,599},6);s.end({0,0});
@@ -29,8 +49,54 @@ void testUi(){
     auto t=tool();assert(action({t.left+20,t.top+22})==1);
     assert(action({t.left+169,t.top+22})==2);
     assert(action({t.left+480,t.top+22})==3);
+    assert(action({t.left+262,t.top+22})==4);
+    assert(action({t.left+318,t.top+22})==5);
+    assert(action({t.left+370,t.top+22})==6);
+    assert(action({t.left+420,t.top+22})==7);
+    marks.push_back({3,{170,130},{230,180}});
+    Surface saved;saved.crop(desktop,sel.r);
+    {Graphics g(saved.dc);drawMarks(g,-sel.r.left,-sel.r.top);}
+    assert(GetPixel(saved.dc,180-sel.r.left,140-sel.r.top)==RGB(12,17,23));
+    marks.pop_back();assert(marks.size()==1);marks.clear();
+    rec.ready=true;
     canvas.init(279,48);paintRecording();GdiFlush();canvas.save(L"bar.png");
     desktop.reset();canvas.reset();
+}
+
+
+void testBackpressure(){
+    // Hold the sink for longer than the clip, with space for only four frames.
+    // No desktop, microphone or speaker access is needed.
+    Surface frame;frame.init(320,240);
+    memset(frame.pixels,55,320*240*4);
+    Sound tone;tone.mask=1;
+    testDelayMs=760;
+    Pipeline pipe(L"slow.mp4",320,240,true);
+    pipe.limit=4;
+    FrameStream flow(pipe,frame,tone);
+    for(int tick=0;tick<18;++tick){
+        for(int i=0;i<1600;++i)for(int c=0;c<2;c++)
+            tone.system.queue.push_back(float(.25*sin((1600*tick+i)*6.2831853*440/48000)));
+        flow.tick(tick,pipe.available());
+    }
+    assert(flow.submitted==4 && flow.next==18);
+    assert(flow.pcm.size()==14*3200);
+    flow.finish();testDelayMs=0;
+    assert(flow.submitted==18 && flow.pcm.empty());
+    puts("Slow sink stop at 600ms, audio tail OK");
+    bool failed=false;
+    try{flow.tick(400,false);}catch(HRESULT e){failed=(e==HRESULT_FROM_WIN32(ERROR_TIMEOUT));}
+    assert(failed);
+    // Inject a device failure after two valid frames. The pipeline must finalize
+    // already captured audio and video on stack unwinding.
+    try{
+        Pipeline partial(L"partial.mp4",320,240,true);
+        FrameStream stream(partial,frame,tone);
+        stream.tick(0,true);stream.tick(1,true);
+        throw AUDCLNT_E_DEVICE_INVALIDATED;
+    }catch(HRESULT e){assert(e==AUDCLNT_E_DEVICE_INVALIDATED);}
+    assert(fs::file_size(L"partial.mp4")>0);
+    puts("Simulated audio device interruption finalized");
 }
 
 
@@ -40,7 +106,7 @@ int main(){
     ULONG_PTR token;
     Gdiplus::GdiplusStartup(&token,&input,nullptr);
     try{
-        testSelection();testUi();check(MFStartup(MF_VERSION));
+        testPreferences();testSelection();testUi();check(MFStartup(MF_VERSION));
         Surface s,c;
         s.init(400,300);
         RECT top{0,0,400,150},bot{0,150,400,300};
@@ -63,7 +129,7 @@ int main(){
             }
             a.audio.writeTo(a.writer.Get(),tone,(i+1)*1600);
         }
-        a.finish();puts("audio mix OK");
+        a.finish();puts("audio mix OK");testBackpressure();
     }catch(HRESULT hr){printf("error %08lx\n",hr);return 1;}
     MFShutdown();Gdiplus::GdiplusShutdown(token);CoUninitialize();
 }

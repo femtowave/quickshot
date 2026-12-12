@@ -16,7 +16,7 @@ Recording rec;
 enum Mode {Ready,Select,Record,Finishing};
 Mode mode=Ready;
 bool quit=false,withCursor=true;
-wstring key,lastPath;
+wstring key;
 float scale=1;
 int px(int n){return int(n*scale+0.5f);}
 const Color mint(87,235,205),white(248,251,255),dim(181,200,219),ink(14,28,43),red(255,93,104);
@@ -77,7 +77,7 @@ void drawMarks(Graphics& g,int dx,int dy){
         int w=abs(a.a.x-a.b.x),h=abs(a.a.y-a.b.y);
         if(a.kind==1)g.DrawLine(&arrow,int(a.a.x),int(a.a.y),int(a.b.x),int(a.b.y));
         if(a.kind==2)g.DrawRectangle(&line,x,y,w,h);
-        if(a.kind==3)g.FillRectangle(&black,x,y,w+1,h+1);
+        if(a.kind==3){g.SetSmoothingMode(SmoothingModeNone);g.FillRectangle(&black,x,y,w+1,h+1);g.SetSmoothingMode(SmoothingModeAntiAlias);}
     }
     g.Restore(st);
 }
@@ -242,6 +242,10 @@ void paintSelection(){
 void paintRecording(){
     Graphics g(canvas.dc);g.SetSmoothingMode(SmoothingModeAntiAlias);g.Clear(ink);
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
+    if(!rec.ready && mode==Record){
+        label(g,box(0,0,px(190),px(48)),L"正在啟動錄影…",dim);
+        label(g,box(px(190),0,px(82),px(48)),L"停止",red,14,true);return;
+    }
     bool paused=rec.paused;
     unsigned secs=rec.ms/1000;
     wchar_t timing[32];swprintf_s(timing,L"%02u:%02u:%02u",secs/3600,secs/60%60,secs%60);
@@ -289,7 +293,7 @@ void picture(bool toClipboard=true){
         bool copied=toClipboard && shot.copy(wnd);
         try{
             wstring name=filename(false);
-            shot.save(name); lastPath=name;
+            shot.save(name);
             notify(copied?L"截圖已複製並儲存":toClipboard?L"已儲存 PNG，剪貼簿忙碌中":L"截圖已儲存",name);
         }catch(...){warn(copied?L"截圖已複製，但無法儲存 PNG。請檢查圖片資料夾。":L"無法複製或儲存截圖，請檢查剪貼簿與圖片資料夾。");}
     }catch(...){dismiss();warn(L"無法擷取此區域。");}
@@ -315,7 +319,7 @@ void record(){
             else if(area.left-gap-tw>=m.left)x=area.left-gap-tw;
         }
         canvas.init(tw,th);
-        mode=Record;
+        rec.ready=false;mode=Record;
         SetWindowPos(wnd,HWND_TOPMOST,x,y,tw,th,SWP_NOACTIVATE);
         HRGN region=CreateRoundRectRgn(0,0,tw+1,th+1,px(22),px(22));
         if(!SetWindowRgn(wnd,region,FALSE)) DeleteObject(region);
@@ -331,7 +335,7 @@ void record(){
     }catch(...){dismiss();warn(L"錄影初始化失敗，請檢查影片資料夾。");}
 }
 void pauseRec(){
-    if(mode==Record){rec.paused=!rec.paused;InvalidateRect(wnd,nullptr,FALSE);}
+    if(mode==Record && rec.ready){rec.paused=!rec.paused;InvalidateRect(wnd,nullptr,FALSE);}
 }
 void stop(){
     if(mode!=Record)return;
@@ -341,6 +345,17 @@ void trigger(){
     if(mode==Ready)begin();
     else if(mode==Select)dismiss();
     else if(mode==Record)stop();
+}
+bool applyPreference(int id,bool persist=true){
+    if(mode!=Ready)return false;
+    if(id>=100 && id<104){soundMode=id-100;return true;}
+    if(id>=200 && id<205){
+        if(!bindKey(id-200))return false;
+        preferred=id-200;
+        if(persist)saveKey();
+        return true;
+    }
+    return false;
 }
 void menu(){
     HMENU list=CreatePopupMenu();
@@ -371,6 +386,12 @@ void menu(){
         try{ShellExecuteW(nullptr,L"open",folder(id==4).c_str(),nullptr,nullptr,SW_SHOW);}
         catch(...){warn(L"無法開啟資料夾。");}
     }else if(id==5)withCursor=!withCursor;
+    else if((id>=100 && id<104)||(id>=200 && id<205)){
+        if(applyPreference(id)){
+            if(id>=200)notify(L"快捷鍵已設定",key);
+            else notify(L"錄音來源已設定",audioNames[soundMode]);
+        }else if(mode==Ready)warn(L"這組快捷鍵已被占用，仍使用 "+key);
+    }
     else if(id==6)MessageBoxW(wnd,(L"QuickShot  1.1     免費 • 本機處理\n\n"+key+
         L"    框選範圍 / 停止錄影\nEnter    複製並儲存 PNG\nShift + Enter    只儲存 PNG\nR    錄製 MP4（系統匣可選錄音）\nCtrl + Z    復原標記\nAlt + P    暫停 / 繼續（若快捷鍵可用）\nEsc 或右鍵    取消框選\n\n拖動邊框調整大小，方向鍵微調位置。\nCtrl + A 選取游標所在螢幕。").c_str(),L"QuickShot",MB_OK|MB_TOPMOST);
     else if(id==7){quit=true;SendMessageW(wnd,WM_CLOSE,0,0);}
@@ -392,8 +413,6 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     case Tray:
         if(lp==WM_RBUTTONUP)menu();
         else if(lp==WM_LBUTTONUP)trigger();
-        else if(lp==NIN_BALLOONUSERCLICK && !lastPath.empty())
-            ShellExecuteW(nullptr,L"open",lastPath.c_str(),nullptr,nullptr,SW_SHOW);
         return 0;
     case WM_DISPLAYCHANGE:if(mode==Select)dismiss();else stop();return 0;
     case WM_TIMER:
@@ -401,10 +420,18 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(wp==1 && mode==Record)InvalidateRect(h,nullptr,FALSE);return 0;
     case Done:{
         rec.join();dismiss();
-        if(FAILED((HRESULT)wp)){
+        if((HRESULT)wp==E_ABORT){notify(L"已取消錄影",L"尚未擷取畫面");}
+        else if(FAILED((HRESULT)wp)){
             wchar_t error[250];swprintf_s(error,L"錄影失敗 (0x%08X)。請檢查錄音裝置或改用無聲，並確認 Windows 媒體功能、儲存空間與錄影範圍。",(unsigned)wp);
-            warn(error);
-        }else{lastPath=rec.result;notify(L"錄影已儲存",lastPath);}
+            wstring msgText=error,part=rec.result+L".part.mp4";
+            if(GetFileAttributesW(part.c_str())!=INVALID_FILE_ATTRIBUTES)
+                msgText+=L"\n\n已保留部分檔案，可能無法播放。\n"+part;
+            warn(msgText);
+        }else{
+            unsigned lost=rec.dropped.load();
+            notify(lost?L"錄影已儲存，部分畫面未擷取":L"錄影已儲存",
+                   lost?L"略過 "+std::to_wstring(lost)+L" 幀。\n"+rec.result:rec.result);
+        }
         if(quit)DestroyWindow(h);return 0;}
     case WM_SETCURSOR:
         if(mode==Select){
@@ -428,7 +455,7 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             else if(penMode && PtInRect(&sel.r,pt)){
                 marks.push_back({penMode,pt,pt});drawing=true;SetCapture(h);InvalidateRect(h,nullptr,FALSE);
             }
-            else{sel.begin(pt,px(6));SetCapture(h);InvalidateRect(h,nullptr,FALSE);}
+            else{if(sel.hit(pt,px(6))==Selection::New){marks.clear();penMode=0;}sel.begin(pt,px(6));SetCapture(h);InvalidateRect(h,nullptr,FALSE);}
         }else if(mode==Record){
             if(pt.x>=px(190))stop();else if(pt.x>=px(122))pauseRec();
             else SendMessageW(h,WM_NCLBUTTONDOWN,HTCAPTION,0);

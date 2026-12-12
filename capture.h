@@ -124,13 +124,14 @@ struct Encoder {
         if(enableAudio)audio.configure(writer.Get());
         check(writer->BeginWriting());
     }
-    void write(const Surface& frame,LONGLONG t,LONGLONG dt){
+    void write(const Surface& frame,LONGLONG t,LONGLONG dt){writePixels(frame.pixels,t,dt);}
+    void writePixels(const BYTE* pixels,LONGLONG t,LONGLONG dt){
         ComPtr<IMFMediaBuffer> buffer;
         ComPtr<IMFSample> sample;
         check(MFCreateMemoryBuffer(bytes,&buffer));
         BYTE *ptr;
         check(buffer->Lock(&ptr,nullptr,nullptr));
-        memcpy(ptr,frame.pixels,bytes);
+        memcpy(ptr,pixels,bytes);
         check(buffer->Unlock());
         check(buffer->SetCurrentLength(bytes));
         check(MFCreateSample(&sample));
@@ -141,58 +142,156 @@ struct Encoder {
     }
     void finish(){check(writer->Finalize());writer.Reset();}
 };
+// The encoder runs on its own MTA thread. Capture starts before the first
+// H.264 transform loads. Keep memory bounded under load and use real timestamps.
+#include <mutex>
+#include <condition_variable>
+struct Packet {
+    LONGLONG index;
+    std::vector<BYTE> pixels;
+    std::vector<short> pcm;
+};
+#ifdef QUICKSHOT_TEST
+static DWORD testDelayMs=0;
+#endif
+struct Pipeline {
+    std::mutex lock;
+    std::condition_variable cv;
+    std::deque<Packet> queue;
+    size_t limit;
+    bool finished=false;
+    std::atomic<HRESULT> error{S_OK};
+    std::thread thread;
+    Pipeline(const wstring& path,int w,int h,bool audio){
+        limit=std::clamp<size_t>((128ULL*1024*1024)/(4ull*w*h),2,60);
+        thread=std::thread([=]{
+            auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            bool mf=false;
+            try{
+                check(hr);check(MFStartup(MF_VERSION));mf=true;
+#ifdef QUICKSHOT_TEST
+                if(testDelayMs)Sleep(testDelayMs);
+#endif
+                Encoder enc;enc.open(path,w,h,audio);
+                for(;;){
+                    Packet p;
+                    {
+                        std::unique_lock<std::mutex> guard(lock);
+                        cv.wait(guard,[&]{return !queue.empty() || finished;});
+                        if(queue.empty())break;
+                        p=std::move(queue.front());queue.pop_front();
+                    }
+                    enc.writePixels(p.pixels.data(),p.index*10000000/Encoder::fps,10000000/Encoder::fps);
+                    if(audio)enc.audio.writePcm(enc.writer.Get(),p.pcm.data(),(int)p.pcm.size()/2);
+                }
+                enc.finish();
+            }catch(HRESULT e){error=e;}
+            catch(...){error=E_FAIL;}
+            if(mf)MFShutdown();
+            if(SUCCEEDED(hr))CoUninitialize();
+        });
+    }
+    bool available(){
+        check(error.load());
+        std::lock_guard<std::mutex> g(lock);return queue.size()<limit;
+    }
+    void push(Packet&& p){
+        {std::lock_guard<std::mutex> g(lock);queue.push_back(std::move(p));}
+        cv.notify_one();
+    }
+    void finish(){
+        {std::lock_guard<std::mutex> g(lock);finished=true;}
+        cv.notify_one();
+        if(thread.joinable())thread.join();
+    }
+    ~Pipeline(){finish();}
+};
+// A stalled sink must not shorten the clip when the user presses Stop.
+// Drain audio on every tick, including the ticks without a new video frame.
+// One reserved packet can extend the final retained image to the last tick.
+struct FrameStream {
+    Pipeline& pipe;
+    Surface& frame;
+    Sound& sound;
+    LONGLONG next=0,submitted=0;
+    std::vector<short> pcm;
+    FrameStream(Pipeline& p,Surface& f,Sound& s):pipe(p),frame(f),sound(s){}
+    void submit(){
+        Packet p;p.index=next-1;
+        p.pixels.assign(frame.pixels,frame.pixels+frame.w*frame.h*4);
+        p.pcm.swap(pcm);pipe.push(std::move(p));submitted=next;
+    }
+    void tick(LONGLONG n,bool captured){
+        if(n+1-submitted>Encoder::fps*10)throw HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        if(sound.mask){
+            sound.drain();
+            auto count=size_t(n+1-next)*2*(48000/Encoder::fps);
+            size_t old=pcm.size();pcm.resize(old+count);
+            sound.mix(pcm.data()+old,(int)count);
+        }
+        next=n+1;
+        if(captured)submit();
+    }
+    void finish(){
+        if(submitted && next>submitted)submit();
+        pipe.finish();check(pipe.error.load());
+        if(!submitted)throw E_ABORT;
+    }
+};
 constexpr UINT Done=WM_APP+2;
 struct Recording {
-    std::atomic<bool> stop{false},paused{false};
-    std::atomic<unsigned> ms{0};
+    std::atomic<bool> stop{false},paused{false},ready{false};
+    std::atomic<unsigned> ms{0},dropped{0};
     std::thread worker;
     wstring result;
     ~Recording(){join();}
-    void join(){stop=true; if(worker.joinable()) worker.join();}
+    void join(){stop=true;if(worker.joinable())worker.join();}
     void start(HWND host, RECT area, wstring file,bool cursor,int soundMode=0){
-        stop=false; paused=false; ms=0; result=file;
+        stop=false;paused=false;ready=false;ms=0;dropped=0;result=file;
         worker=std::thread([=]{
             HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-            bool com=SUCCEEDED(hr),mf=false;
+            bool com=SUCCEEDED(hr);
             wstring tmp=file+L".part.mp4";
-            try {
-                check(hr);check(MFStartup(MF_VERSION));mf=true;
-                Surface frame;
-                frame.init((width(area)+1)&~1,(height(area)+1)&~1);
+            bool made=false;
+            try{
+                check(hr);
+                Surface frame;frame.init((width(area)+1)&~1,(height(area)+1)&~1);
                 Sound sound;sound.open(soundMode);
-                Encoder enc;enc.open(tmp,frame.w,frame.h,soundMode!=0);
+                Pipeline pipe(tmp,frame.w,frame.h,soundMode!=0);made=true;
                 DwmFlush();
                 using Clock=std::chrono::steady_clock;
                 sound.run(true);
                 auto origin=Clock::now();
-                LONGLONG next=0;
-                do{
+                FrameStream frames(pipe,frame,sound);
+                ready=true;
+                while(!stop){
                     if(paused){
-                        auto now=Clock::now();
-                        sound.run(false);
-                        while(paused && !stop) Sleep(12);
-                        if(!stop)sound.run(true);
-                        origin+=Clock::now()-now;
-                        if(stop && next) break;
+                        auto now=Clock::now();sound.run(false);
+                        while(paused && !stop){check(pipe.error.load());Sleep(10);}
+                        if(stop)break;
+                        sound.run(true);origin+=Clock::now()-now;
                     }
-                    auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-origin).count();
-                    auto n=std::max(next,elapsed*Encoder::fps/1000000);
-                    frame.grab(area,cursor);
-                    enc.write(frame,n*10000000/Encoder::fps,10000000/Encoder::fps);
-                    if(soundMode)enc.audio.writeTo(enc.writer.Get(),sound,n*48000/Encoder::fps);
+                    auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-origin).count();
+                    auto n=std::max(frames.next,us*Encoder::fps/1000000);
+                    bool capture=pipe.available();
+                    if(capture)frame.grab(area,cursor);
+                    dropped+=unsigned(n-frames.next)+(capture?0u:1u);
+                    frames.tick(n,capture);
                     ms=unsigned(n*1000/Encoder::fps);
-                    next=n+1;
-                    std::this_thread::sleep_until(origin+std::chrono::microseconds(next*1000000/Encoder::fps));
-                }while(!stop);
-                if(soundMode)enc.audio.writeTo(enc.writer.Get(),sound,next*48000/Encoder::fps);
-                sound.run(false);
-                enc.finish();
-                if(!MoveFileW(tmp.c_str(),file.c_str())) throw HRESULT_FROM_WIN32(GetLastError());
+                    std::this_thread::sleep_until(origin+std::chrono::microseconds(frames.next*1000000/Encoder::fps));
+                }
+                sound.run(false);frames.finish();
+                if(!MoveFileW(tmp.c_str(),file.c_str()))throw HRESULT_FROM_WIN32(GetLastError());
             }catch(HRESULT e){hr=e;}
             catch(...){hr=E_FAIL;}
-            if(mf) MFShutdown();
-            if(com) CoUninitialize();
-            if(FAILED(hr)) DeleteFileW(tmp.c_str());
+            if(com)CoUninitialize();
+            if(FAILED(hr)&&made){
+                if(hr==E_ABORT)DeleteFileW(tmp.c_str());
+                // Preserve non-empty partial files for possible recovery.
+                WIN32_FILE_ATTRIBUTE_DATA info={};
+                if(GetFileAttributesExW(tmp.c_str(),GetFileExInfoStandard,&info) && !info.nFileSizeHigh && !info.nFileSizeLow)
+                    DeleteFileW(tmp.c_str());
+            }
             PostMessageW(host,Done,(WPARAM)hr,0);
         });
     }

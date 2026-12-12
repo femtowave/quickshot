@@ -105,12 +105,17 @@ struct AudioTrack {
     }
     void writeTo(IMFSinkWriter* writer,Sound& sound,LONGLONG target){
         sound.drain();
+        int n=int(target-samples);std::vector<short> pcm(2*n);
+        sound.mix(pcm.data(),2*n);writePcm(writer,pcm.data(),n);
+    }
+    void writePcm(IMFSinkWriter* writer,const short* pcm,int frames){
+        LONGLONG target=samples+frames;
         while(samples<target){
             int n=(int)std::min<LONGLONG>(target-samples,1600);
             ComPtr<IMFMediaBuffer> buf;ComPtr<IMFSample> sample;
             check(MFCreateMemoryBuffer(4*n,&buf));BYTE* dst;
             check(buf->Lock(&dst,nullptr,nullptr));
-            sound.mix((short*)dst,n*2);
+            memcpy(dst,pcm,n*4);pcm+=n*2;
             check(buf->Unlock());check(buf->SetCurrentLength(4*n));
             check(MFCreateSample(&sample));check(sample->AddBuffer(buf.Get()));
             check(sample->SetSampleTime(samples*10000000/48000));
