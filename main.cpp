@@ -174,13 +174,18 @@ void rounded(Graphics& g,RECT r,int rad,Color c){
 }
 void label(Graphics& g,RECT r,const wstring& text,Color color,int size=14,bool bold=false,bool mono=false,float zoom=scale){
     const REAL fontSize=REAL(int(size*zoom+0.5f));
-    Font font(mono?L"Consolas":L"Microsoft JhengHei UI",fontSize,bold?FontStyleBold:FontStyleRegular,UnitPixel);
-    Font fallback(L"Segoe UI",fontSize,FontStyleRegular,UnitPixel);
     SolidBrush b(color);StringFormat format;
     format.SetAlignment(StringAlignmentCenter);format.SetLineAlignment(StringAlignmentCenter);
     format.SetFormatFlags(StringFormatFlagsNoWrap);
-    g.DrawString(text.c_str(),-1,font.IsAvailable()?&font:&fallback,
-        RectF((REAL)r.left,(REAL)r.top,(REAL)width(r),(REAL)height(r)),&format,&b);
+    RectF bounds((REAL)r.left,(REAL)r.top,(REAL)width(r),(REAL)height(r));
+    auto draw=[&](const Font& font){
+        return font.IsAvailable() && g.DrawString(text.c_str(),-1,&font,bounds,&format,&b)==Ok;
+    };
+    if(draw(Font(mono?L"Consolas":L"Microsoft JhengHei UI",fontSize,
+                 bold?FontStyleBold:FontStyleRegular,UnitPixel)))return;
+    if(draw(Font(L"Segoe UI",fontSize,FontStyleRegular,UnitPixel)))return;
+    if((mono || bold) && draw(Font(L"Microsoft JhengHei UI",fontSize,FontStyleRegular,UnitPixel)))return;
+    draw(Font(FontFamily::GenericSansSerif(),fontSize,FontStyleRegular,UnitPixel));
 }
 void panel(Graphics& g,RECT r,float zoom=scale){
     auto px=[zoom](int n){return int(n*zoom+0.5f);};
@@ -446,6 +451,8 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         else if(FAILED((HRESULT)wp)){
             wchar_t error[250];swprintf_s(error,L"錄影失敗 (0x%08X)。請檢查錄音裝置或改用無聲，並確認 Windows 媒體功能、儲存空間與錄影範圍。",(unsigned)wp);
             wstring msgText=error,part=rec.result+L".part.mp4";
+            if(rec.videoInputUnsupported)
+                msgText=L"無法設定 MP4 影片輸入格式 (0x80004001)。目前的媒體元件未實作此功能。請使用具備 Media Foundation 的 Windows 10 或 11。";
             if(GetFileAttributesW(part.c_str())!=INVALID_FILE_ATTRIBUTES)
                 msgText+=L"\n\n已保留部分檔案，可能無法播放。\n"+part;
             warn(msgText);

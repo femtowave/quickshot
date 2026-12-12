@@ -68,13 +68,12 @@ void testUi(){
     }
     paintSelection();GdiFlush();canvas.save(L"idle.png");
     sel.begin({99,66},6);sel.end({740,358});marks.push_back({1,{570,126},{492,201}});paintSelection();GdiFlush();canvas.save(L"ui.png");
-    auto t=tool().bounds;assert(action({t.left+20,t.top+22})==1);
-    assert(action({t.left+169,t.top+22})==2);
-    assert(action({t.left+480,t.top+22})==3);
-    assert(action({t.left+262,t.top+22})==4);
-    assert(action({t.left+318,t.top+22})==5);
-    assert(action({t.left+370,t.top+22})==6);
-    assert(action({t.left+420,t.top+22})==7);
+    auto layout=tool();
+    auto t=layout.bounds;
+    const int centers[]={66,189,275,327,379,431,480};
+    const int actions[]={1,2,4,5,6,7,3};
+    for(int i=0;i<7;i++)
+        assert(action({t.left+layout.pixels(centers[i]),t.top+layout.pixels(28)})==actions[i]);
     marks.push_back({3,{170,130},{230,180}});
     Surface saved;saved.crop(desktop,sel.r);
     {Graphics g(saved.dc);drawMarks(g,-sel.r.left,-sel.r.top);}
@@ -122,13 +121,28 @@ void testBackpressure(){
 }
 
 
+void testMix(){
+    Sound s;
+    s.mask=3;
+    s.system.queue={0.5f,-0.5f,1.f,-1.f};
+    s.mic.queue={-0.5f,0.75f,1.f,-1.f};
+    short pcm[6]={};
+    s.mix(pcm,6);
+    assert(pcm[0]==0 && pcm[1]==5242);
+    assert(pcm[2]==32767 && pcm[3]==-32767);
+    assert(pcm[4]==0 && pcm[5]==0);
+    puts("PCM mixing, clipping and silence OK");
+}
+
 int main(){
     CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR token;
     Gdiplus::GdiplusStartup(&token,&input,nullptr);
     try{
-        testPreferences();testSelection();testToolbarFit();testUi();check(MFStartup(MF_VERSION));
+        testPreferences();testSelection();testToolbarFit();testUi();puts("UI rendering and button targets OK");
+        testMix();
+        check(MFStartup(MF_VERSION));
         Surface s,c;
         s.init(400,300);
         RECT top{0,0,400,150},bot{0,150,400,300};

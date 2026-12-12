@@ -100,7 +100,7 @@ struct Encoder {
     ComPtr<IMFSinkWriter> writer;
     DWORD stream=0,bytes=0;
     static constexpr int fps=30;
-    void open(const wstring& file,int w,int h,bool enableAudio=false){
+    void open(const wstring& file,int w,int h,bool enableAudio=false,bool* unsupported=nullptr){
         if(w<32 || h<32 || w>4096 || h>4096 || 1LL*w*h>4096LL*2160) throw E_INVALIDARG;
         bytes=w*h*4;
         check(MFCreateSinkWriterFromURL(file.c_str(),nullptr,nullptr,&writer));
@@ -120,7 +120,12 @@ struct Encoder {
         check(writer->AddStream(out.Get(),&stream));
         auto in=media(MFVideoFormat_RGB32);
         check(in->SetUINT32(MF_MT_DEFAULT_STRIDE,w*4));
-        check(writer->SetInputMediaType(stream,in.Get(),nullptr));
+        const HRESULT inputHr=writer->SetInputMediaType(stream,in.Get(),nullptr);
+        if(unsupported)*unsupported=(inputHr==E_NOTIMPL);
+#ifdef QUICKSHOT_TEST
+        if(FAILED(inputHr))printf("MP4 video SetInputMediaType failed (0x%08lx)\n",(unsigned long)inputHr);
+#endif
+        check(inputHr);
         if(enableAudio)audio.configure(writer.Get());
         check(writer->BeginWriting());
     }
@@ -162,7 +167,7 @@ struct Pipeline {
     bool finished=false;
     std::atomic<HRESULT> error{S_OK};
     std::thread thread;
-    Pipeline(const wstring& path,int w,int h,bool audio){
+    Pipeline(const wstring& path,int w,int h,bool audio,bool* unsupported=nullptr){
         limit=std::clamp<size_t>((128ULL*1024*1024)/(4ull*w*h),2,60);
         thread=std::thread([=]{
             auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
@@ -172,7 +177,7 @@ struct Pipeline {
 #ifdef QUICKSHOT_TEST
                 if(testDelayMs)Sleep(testDelayMs);
 #endif
-                Encoder enc;enc.open(path,w,h,audio);
+                Encoder enc;enc.open(path,w,h,audio,unsupported);
                 for(;;){
                     Packet p;
                     {
@@ -244,10 +249,11 @@ struct Recording {
     std::atomic<unsigned> ms{0},dropped{0};
     std::thread worker;
     wstring result;
+    bool videoInputUnsupported=false;
     ~Recording(){join();}
     void join(){stop=true;if(worker.joinable())worker.join();}
     void start(HWND host, RECT area, wstring file,bool cursor,int soundMode=0){
-        stop=false;paused=false;ready=false;ms=0;dropped=0;result=file;
+        stop=false;paused=false;ready=false;ms=0;dropped=0;result=file;videoInputUnsupported=false;
         worker=std::thread([=]{
             HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             bool com=SUCCEEDED(hr);
@@ -257,7 +263,8 @@ struct Recording {
                 check(hr);
                 Surface frame;frame.init((width(area)+1)&~1,(height(area)+1)&~1);
                 Sound sound;sound.open(soundMode);
-                Pipeline pipe(tmp,frame.w,frame.h,soundMode!=0);made=true;
+                // The UI reads this flag only after both worker threads have joined.
+                Pipeline pipe(tmp,frame.w,frame.h,soundMode!=0,&videoInputUnsupported);made=true;
                 DwmFlush();
                 using Clock=std::chrono::steady_clock;
                 sound.run(true);
