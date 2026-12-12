@@ -12,8 +12,10 @@ set "FLAGS=/nologo /std:c++17 /EHsc /utf-8 /MT /O2 /W4 /wd4100 /wd4458 /wd4244 /
 set "LIBS=user32.lib gdi32.lib gdiplus.lib dwmapi.lib ole32.lib mfplat.lib mfreadwrite.lib mfuuid.lib shell32.lib advapi32.lib uuid.lib"
 if "%1"=="test" (
   cl %FLAGS% ..\verify.cpp %LIBS% /link /SUBSYSTEM:CONSOLE || exit /b 1
-  verify.exe
-  exit /b
+  verify.exe || exit /b 1
+  cl %FLAGS% ..\verify_output.cpp %LIBS% /link /SUBSYSTEM:CONSOLE || exit /b 1
+  verify_output.exe || exit /b 1
+  exit /b 0
 )
 rc /nologo /fo app.res ..\app.rc || exit /b 1
 cl %FLAGS% ..\main.cpp app.res %LIBS% /Fe:QuickShot.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /MANIFESTINPUT:..\app.manifest || exit /b 1
