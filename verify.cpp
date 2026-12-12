@@ -53,6 +53,35 @@ void testToolbarFit(){
     }
     puts("Toolbar fit and button targets OK");
 }
+void testBadges(){
+    int cases=0;
+    for(int w:{640,768,800,1080,1366,1920,3840})
+    for(int h:{480,640,768,1080,1366,1920})
+    for(float zoom:{1.f,1.25f,1.5f,1.75f,2.f,2.25f,2.5f,3.f})
+    for(POINT origin: {POINT{0,0},POINT{-w,-h},POINT{1920,144}}){
+        int x=origin.x,y=origin.y;
+        auto m=box(x,y,w,h);
+        for(auto r:{m,box(x,y,320,64),box(x,y,320,170),box(x+w-32,y,32,32),
+                    box(x,y+h-32,32,32),box(x+w-32,y+h-32,32,32),
+                    box(x+w/2-160,y+h/2-80,320,160),box(x,y+10,w,h-20)}){
+            auto bar=layoutToolbar(r,m,zoom);
+            assert(bar.zoom==layoutToolbar(m,m,zoom).zoom);
+            auto badges=layoutBadges(r,m,m,bar);
+            RECT overlap;
+            for(auto badge:{badges.audio,badges.size}){
+                assert(badge.left>=m.left && badge.right<=m.right && badge.top>=m.top && badge.bottom<=m.bottom);
+                assert(!IntersectRect(&overlap,&badge,&bar.bounds));
+                if(height(r)<=170)assert(!IntersectRect(&overlap,&badge,&r));
+            }
+            assert(!IntersectRect(&overlap,&badges.size,&badges.audio));
+            ++cases;
+        }
+    }
+    auto screen=box(0,0,1920,1080);
+    for(int h=960;h<=980;h++)
+        assert(layoutToolbar(box(0,0,1200,h),screen,1.75f).zoom==1.75f);
+    printf("Size and audio badges OK (%d layouts)\n",cases);
+}
 void testUi(){
     desk=box((GetSystemMetrics(SM_CXSCREEN)-860)/2,0,860,520);
     desktop.init(860,520);canvas.init(860,520);
@@ -84,6 +113,20 @@ void testUi(){
     desktop.reset();canvas.reset();
 }
 
+
+void testFrameTimer(){
+    FrameTimer timer;
+    auto checkDeadline=[&]{
+        auto due=FrameTimer::Clock::now()+std::chrono::milliseconds(10);
+        timer.wait(due);
+        assert(FrameTimer::Clock::now()>=due);
+        timer.wait(due); // A missed deadline must not wrap into a long wait.
+    };
+    checkDeadline();
+    if(timer.timer){CloseHandle(timer.timer);timer.timer=nullptr;}
+    checkDeadline();
+    puts("Frame timer and fallback OK");
+}
 
 void testBackpressure(){
     // Hold the sink for longer than the clip, with space for only four frames.
@@ -140,8 +183,8 @@ int main(){
     ULONG_PTR token;
     Gdiplus::GdiplusStartup(&token,&input,nullptr);
     try{
-        testPreferences();testSelection();testToolbarFit();testUi();puts("UI rendering and button targets OK");
-        testMix();
+        testPreferences();testSelection();testToolbarFit();testBadges();testUi();puts("UI rendering and button targets OK");
+        testMix();testFrameTimer();
         check(MFStartup(MF_VERSION));
         Surface s,c;
         s.init(400,300);

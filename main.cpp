@@ -146,15 +146,41 @@ struct ToolbarLayout {
 ToolbarLayout layoutToolbar(RECT r,RECT m,float dpiScale){
     // Fit the entire strip, including both margins, on the selection's monitor.
     constexpr int strip=508,bar=56,margin=13;
+    // Keep the zoom stable as the user drags. Limit both rows and their
+    // margins to a third of the screen on short, high-DPI displays.
+    constexpr int badgeHeight=30,badgeGap=7,rows=2*margin+bar+badgeGap+badgeHeight;
     ToolbarLayout layout{{},std::min({dpiScale,width(m)/float(strip+2*margin),
-                                    height(m)/float(bar+2*margin)})};
+                                    height(m)/float(3*rows)})};
     int w=layout.pixels(strip),h=layout.pixels(bar);
     int gap=std::min({layout.pixels(margin),(width(m)-w)/2,(height(m)-h)/2});
     int y=r.bottom+gap;
-    if(y+h>m.bottom-gap)y=r.top-h-gap;
+    int rowSpace=h+layout.pixels(badgeGap)+layout.pixels(badgeHeight);
+    if(y+h>m.bottom-gap || (y+rowSpace>m.bottom && r.top-m.top>=gap+rowSpace))
+        y=r.top-h-gap;
     if(y<m.top+gap)y=r.bottom-gap-h;
     layout.bounds=box(fit(r.right-w,m.left+gap,m.right-gap-w),fit(y,m.top+gap,m.bottom-h-gap),w,h);
     return layout;
+}
+// Keep the badges on the outside of the toolbar when it sits next to
+// the selection. Reserve separate columns if both need the same row.
+struct CaptureBadges { RECT size,audio; };
+CaptureBadges layoutBadges(RECT r,RECT monitor,RECT sizeMonitor,const ToolbarLayout& bar){
+    const auto t=bar.bounds;
+    auto px=[&](int n){return bar.pixels(n);};
+    int gap=px(7),h=px(30),w=px(142);
+    int above=t.top-gap-h,below=t.bottom+gap;
+    bool useBelow=t.top>=r.bottom || (t.bottom>r.top && below+h<=monitor.bottom);
+    if(below+h>monitor.bottom)useBelow=false;
+    if(above<monitor.top)useBelow=true;
+    int y=useBelow?below:above;
+    RECT size=box(fit(r.left,sizeMonitor.left,sizeMonitor.right-w),r.top-h-gap,w,h);
+    RECT overlap;
+    if(size.top<sizeMonitor.top || IntersectRect(&overlap,&size,&t))
+        size=box(t.left,y,w,h);
+    RECT audio=box(t.right-px(184),y,px(184),h);
+    RECT padded=size;InflateRect(&padded,gap,gap);
+    if(IntersectRect(&overlap,&padded,&audio))size=box(t.left,y,w,h);
+    return {size,audio};
 }
 ToolbarLayout tool(){
     auto r=sel.r;
@@ -247,22 +273,21 @@ void paintSelection(){
             if(i==r.left || i==r.right || j==r.top || j==r.bottom)
                 g.FillEllipse(&b,i-s,j-s,2*s,2*s);
     auto m=monitor({r.left,r.top});
-    RECT size=box(fit(r.left,m.left,m.right-px(142)),r.top>=m.top+px(42)?r.top-px(40):r.top+px(9),px(142),px(30));
-    if(sel.drag==Selection::Idle){
-        RECT overlap,t=tool().bounds;if(IntersectRect(&overlap,&size,&t))OffsetRect(&size,0,px(50));
+    const bool showTools=sel.drag==Selection::Idle && !drawing;
+    auto layout=tool();
+    auto badges=layoutBadges(r,monitor({r.right-1,r.bottom-1}),m,layout);
+    auto size=badges.size;
+    if(!showTools){
+        int y=r.top>=m.top+layout.pixels(40)?r.top-layout.pixels(40):r.top+layout.pixels(9);
+        size=box(fit(r.left,m.left,m.right-width(size)),y,width(size),height(size));
     }
-    rounded(g,size,px(7),ink);
-    label(g,size,std::to_wstring(width(r))+L" × "+std::to_wstring(height(r))+L" px",mint,14,true,true);
-    if(sel.drag==Selection::Idle && !drawing){
-        auto layout=tool();
+    rounded(g,size,layout.pixels(7),ink);
+    label(g,size,std::to_wstring(width(r))+L" × "+std::to_wstring(height(r))+L" px",mint,14,true,true,layout.zoom);
+    if(showTools){
         toolbar(g,layout);
-        auto t=layout.bounds;
         if(soundMode){
-            auto px=[&](int n){return layout.pixels(n);};
-            RECT audio=box(t.left,t.top-px(31),px(184),px(27));
-            if(audio.top<monitor({t.left,t.top}).top)OffsetRect(&audio,0,px(90));
-            rounded(g,audio,px(7),ink);
-            label(g,audio,wstring(L"錄音  /  ")+audioNames[soundMode],mint,13,true,false,layout.zoom);
+            rounded(g,badges.audio,layout.pixels(7),ink);
+            label(g,badges.audio,wstring(L"錄音  /  ")+audioNames[soundMode],mint,13,true,false,layout.zoom);
         }
     }
 }
