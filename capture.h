@@ -100,7 +100,7 @@ struct Encoder {
     ComPtr<IMFSinkWriter> writer;
     DWORD stream=0,bytes=0;
     static constexpr int fps=30;
-    void open(const wstring& file,int w,int h,bool enableAudio=false){
+    void open(const wstring& file,int w,int h,bool enableAudio=false,bool* unsupported=nullptr){
         if(w<32 || h<32 || w>4096 || h>4096 || 1LL*w*h>4096LL*2160) throw E_INVALIDARG;
         bytes=w*h*4;
         check(MFCreateSinkWriterFromURL(file.c_str(),nullptr,nullptr,&writer));
@@ -120,7 +120,12 @@ struct Encoder {
         check(writer->AddStream(out.Get(),&stream));
         auto in=media(MFVideoFormat_RGB32);
         check(in->SetUINT32(MF_MT_DEFAULT_STRIDE,w*4));
-        check(writer->SetInputMediaType(stream,in.Get(),nullptr));
+        const HRESULT inputHr=writer->SetInputMediaType(stream,in.Get(),nullptr);
+        if(unsupported)*unsupported=(inputHr==E_NOTIMPL);
+#ifdef QUICKSHOT_TEST
+        if(FAILED(inputHr))printf("MP4 video SetInputMediaType failed (0x%08lx)\n",(unsigned long)inputHr);
+#endif
+        check(inputHr);
         if(enableAudio)audio.configure(writer.Get());
         check(writer->BeginWriting());
     }
@@ -158,11 +163,13 @@ struct Pipeline {
     std::mutex lock;
     std::condition_variable cv;
     std::deque<Packet> queue;
+    // Reuse the last encoded frame's storage without growing the backlog.
+    std::vector<BYTE> spare;
     size_t limit;
     bool finished=false;
     std::atomic<HRESULT> error{S_OK};
     std::thread thread;
-    Pipeline(const wstring& path,int w,int h,bool audio){
+    Pipeline(const wstring& path,int w,int h,bool audio,bool* unsupported=nullptr){
         limit=std::clamp<size_t>((128ULL*1024*1024)/(4ull*w*h),2,60);
         thread=std::thread([=]{
             auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
@@ -172,7 +179,7 @@ struct Pipeline {
 #ifdef QUICKSHOT_TEST
                 if(testDelayMs)Sleep(testDelayMs);
 #endif
-                Encoder enc;enc.open(path,w,h,audio);
+                Encoder enc;enc.open(path,w,h,audio,unsupported);
                 for(;;){
                     Packet p;
                     {
@@ -183,6 +190,10 @@ struct Pipeline {
                     }
                     enc.writePixels(p.pixels.data(),p.index*10000000/Encoder::fps,10000000/Encoder::fps);
                     if(audio)enc.audio.writePcm(enc.writer.Get(),p.pcm.data(),(int)p.pcm.size()/2);
+                    {
+                        std::lock_guard<std::mutex> g(lock);
+                        if(spare.empty())spare.swap(p.pixels);
+                    }
                 }
                 enc.finish();
             }catch(HRESULT e){error=e;}
@@ -194,6 +205,10 @@ struct Pipeline {
     bool available(){
         check(error.load());
         std::lock_guard<std::mutex> g(lock);return queue.size()<limit;
+    }
+    void reuse(Packet& p){
+        std::lock_guard<std::mutex> g(lock);
+        p.pixels.swap(spare);
     }
     void push(Packet&& p){
         {std::lock_guard<std::mutex> g(lock);queue.push_back(std::move(p));}
@@ -217,7 +232,7 @@ struct FrameStream {
     std::vector<short> pcm;
     FrameStream(Pipeline& p,Surface& f,Sound& s):pipe(p),frame(f),sound(s){}
     void submit(){
-        Packet p;p.index=next-1;
+        Packet p;p.index=next-1;pipe.reuse(p);
         p.pixels.assign(frame.pixels,frame.pixels+frame.w*frame.h*4);
         p.pcm.swap(pcm);pipe.push(std::move(p));submitted=next;
     }
@@ -238,16 +253,41 @@ struct FrameStream {
         if(!submitted)throw E_ABORT;
     }
 };
+// A coarse Windows sleep can spend a large part of a 33 ms frame period
+// waiting past the deadline. Use a private, one-shot timer when supported.
+// Deadlines stay tied to the recording clock, including after a missed frame.
+struct FrameTimer {
+    using Clock=std::chrono::steady_clock;
+    static constexpr DWORD highResolution=0x00000002; // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+    HANDLE timer=CreateWaitableTimerExW(nullptr,nullptr,highResolution,TIMER_MODIFY_STATE|SYNCHRONIZE);
+    FrameTimer()=default;
+    FrameTimer(const FrameTimer&)=delete;
+    FrameTimer& operator=(const FrameTimer&)=delete;
+    ~FrameTimer(){if(timer)CloseHandle(timer);}
+    void wait(Clock::time_point deadline){
+        auto left=deadline-Clock::now();
+        if(left<=Clock::duration::zero())return;
+        if(timer){
+            using Tick=std::chrono::duration<LONGLONG,std::ratio<1,10000000>>;
+            LARGE_INTEGER due;
+            due.QuadPart=-std::chrono::ceil<Tick>(left).count();
+            if(SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE) &&
+               WaitForSingleObject(timer,INFINITE)==WAIT_OBJECT_0 && Clock::now()>=deadline)return;
+        }
+        std::this_thread::sleep_until(deadline);
+    }
+};
 constexpr UINT Done=WM_APP+2;
 struct Recording {
     std::atomic<bool> stop{false},paused{false},ready{false};
     std::atomic<unsigned> ms{0},dropped{0};
     std::thread worker;
     wstring result;
+    bool videoInputUnsupported=false;
     ~Recording(){join();}
     void join(){stop=true;if(worker.joinable())worker.join();}
     void start(HWND host, RECT area, wstring file,bool cursor,int soundMode=0){
-        stop=false;paused=false;ready=false;ms=0;dropped=0;result=file;
+        stop=false;paused=false;ready=false;ms=0;dropped=0;result=file;videoInputUnsupported=false;
         worker=std::thread([=]{
             HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             bool com=SUCCEEDED(hr);
@@ -257,9 +297,14 @@ struct Recording {
                 check(hr);
                 Surface frame;frame.init((width(area)+1)&~1,(height(area)+1)&~1);
                 Sound sound;sound.open(soundMode);
-                Pipeline pipe(tmp,frame.w,frame.h,soundMode!=0);made=true;
+                // The UI reads this flag only after both worker threads have joined.
+                Pipeline pipe(tmp,frame.w,frame.h,soundMode!=0,&videoInputUnsupported);made=true;
                 DwmFlush();
                 using Clock=std::chrono::steady_clock;
+                // The encoder can buffer work. Give the short, time-critical
+                // capture thread precedence over that background work.
+                SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
+                FrameTimer timer;
                 sound.run(true);
                 auto origin=Clock::now();
                 FrameStream frames(pipe,frame,sound);
@@ -278,7 +323,7 @@ struct Recording {
                     dropped+=unsigned(n-frames.next)+(capture?0u:1u);
                     frames.tick(n,capture);
                     ms=unsigned(n*1000/Encoder::fps);
-                    std::this_thread::sleep_until(origin+std::chrono::microseconds(frames.next*1000000/Encoder::fps));
+                    timer.wait(origin+std::chrono::microseconds((frames.next*1000000+Encoder::fps-1)/Encoder::fps));
                 }
                 sound.run(false);frames.finish();
                 if(!MoveFileW(tmp.c_str(),file.c_str()))throw HRESULT_FROM_WIN32(GetLastError());
