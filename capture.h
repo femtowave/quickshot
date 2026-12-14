@@ -53,6 +53,7 @@ struct Surface {
     }
     void grab(RECT area,bool cursor){
         HDC screen=GetDC(nullptr);
+        if(!screen){auto reason=GetLastError();throw HRESULT_FROM_WIN32(reason?reason:ERROR_ACCESS_DENIED);}
         BOOL ok=screen && BitBlt(dc,0,0,width(area),height(area),screen,area.left,area.top,SRCCOPY|CAPTUREBLT);
         if(screen) ReleaseDC(nullptr,screen);
         if(!ok) throw E_FAIL;
