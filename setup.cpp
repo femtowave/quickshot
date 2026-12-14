@@ -30,7 +30,7 @@ constexpr Phrase manual{
     L"QuickShot could not start. Try opening it from Start. If it is missing, uninstall QuickShot in Windows Settings and run setup again.",
     L"無法啟動 QuickShot。請從開始功能表開啟。如果找不到程式，請在 Windows 設定中解除安裝 QuickShot，再執行安裝程式。",
     L"无法启动 QuickShot。请从开始菜单打开。如果找不到程序，请在 Windows 设置中卸载 QuickShot，然后重新运行安装程序。"};
-constexpr auto product=L"{9151BDE8-DC3A-4E00-B036-529FC0F286B1}";
+constexpr auto product=L"{B893054E-3A36-4311-946E-4CC28633F372}";
 bool installing=false;
 void selectLanguage(HWND dlg,ui::Language lang){
     ui::current=lang;

@@ -36,7 +36,7 @@ If another app has registered Alt + S, check the tray tooltip for the active sho
 
 QuickShot keeps one unsaved copy of the cropped image in memory until you save it from the tray, replace or clear the clipboard, or exit. If copying fails, the selection stays open so you can retry. QuickShot never saves a PNG as a fallback.
 
-Explicitly saved screenshots and recordings go to a **QuickShot** subfolder in Pictures and Videos respectively. The tray menu opens either one. QuickShot does not upload captures, require an account or add a watermark. Windows clipboard history and folder sync services may keep their own copies.
+Choose a capture folder from the tray menu to save both PNG screenshots and MP4 recordings there. By default, explicitly saved screenshots and recordings go to a **QuickShot** subfolder in Pictures and Videos respectively. The tray menu opens either one. QuickShot does not upload captures, require an account or add a watermark. Windows clipboard history and folder sync services may keep their own copies.
 
 Recording starts with sound off at each launch. Before recording, open the tray menu **Audio** and select **Silent**, **System audio**, **Microphone** or **System + mic**. An enabled source remains selected until changed or the app exits. Check which devices are the Windows defaults. The cursor is included by default.
 

@@ -66,7 +66,9 @@ inline constexpr Phrase saved{L"Screenshot saved",L"截圖已儲存",L"截图已
 inline constexpr Phrase saveButton{L"Save",L"儲存",L"保存"};
 inline constexpr Phrase saveLast{L"Save last screenshot",L"儲存上一張截圖",L"保存上一张截图"};
 inline constexpr Phrase pasteHint{L"Paste with Ctrl + V. To save a PNG, select Save last screenshot in the tray menu.",L"按 Ctrl + V 貼上。需要 PNG 時，在系統匣選「儲存上一張截圖」。",L"按 Ctrl + V 粘贴。需要 PNG 时，在托盘菜单选择“保存上一张截图”。"};
-inline constexpr Phrase saveFailed{L"Could not save the PNG. Check your Pictures folder and try again.",L"無法儲存 PNG，請檢查圖片資料夾後再試一次。",L"无法保存 PNG，请检查图片文件夹后重试。"};
+inline constexpr Phrase chooseFolder{L"Choose screenshot and video folder...",L"選擇截圖與錄影儲存資料夾…",L"选择截图与录屏保存文件夹…"};
+inline constexpr Phrase unwritable{L"Cannot write to this folder. Choose another one.",L"無法寫入這個資料夾，請選擇其他位置。",L"无法写入此文件夹，请选择其他位置。"};
+inline constexpr Phrase saveFailed{L"Could not save the PNG. Choose a writable PNG folder in the tray menu and retry.",L"無法儲存 PNG，請在系統匣選擇可寫入的 PNG 儲存資料夾後再試一次。",L"无法保存 PNG，请在托盘菜单选择可写入的 PNG 保存文件夹后重试。"};
 inline constexpr Phrase noArea{L"Cannot capture this area.",L"無法擷取此區域。",L"无法截取此区域。"};
 inline constexpr Phrase marksWarning{L"Annotations and masks only apply to screenshots. Undo all marks before recording. The video will show the original content.",L"標記和遮蓋只適用於截圖。為避免錄出原始畫面，請先復原全部標記再錄影。",L"标注和遮盖仅适用于截图。请在录屏前撤销所有标注，视频会显示原始画面。"};
 inline constexpr Phrase areaLimit{L"Resize the recording area. Each side must be 32 to 4096 pixels, with at most 4096 × 2160 pixels in total.",L"錄影範圍最小 32 × 32，單邊上限 4096 像素，總像素上限 4096 × 2160。請調整範圍。",L"请调整录屏区域。每边须为 32 至 4096 像素，总像素数不能超过 4096 × 2160。"};
@@ -74,7 +76,7 @@ inline constexpr Phrase recording{L"Recording",L"正在錄影",L"正在录屏"};
 inline constexpr Phrase stopHint{L"Stop from the tray or press ",L"從系統匣停止錄影，或按 ",L"从托盘停止录屏，或按 "};
 inline constexpr Phrase pauseBusy{L"Alt + P is already in use",L"Alt + P 已被占用",L"Alt + P 已被占用"};
 inline constexpr Phrase pauseHint{L"Pause from the recording bar or tray menu.",L"請用控制列或系統匣暫停。",L"请使用控制栏或托盘菜单暂停。"};
-inline constexpr Phrase initFailed{L"Cannot start recording. Check your Videos folder.",L"錄影初始化失敗，請檢查影片資料夾。",L"无法开始录屏，请检查视频文件夹。"};
+inline constexpr Phrase initFailed{L"Cannot start recording. Choose a writable screenshot and video folder in the tray menu.",L"錄影初始化失敗，請在系統匣選擇可寫入的截圖與錄影資料夾。",L"无法开始录屏，请在托盘菜单选择可写入的截图与录屏文件夹。"};
 inline constexpr Phrase stopSave{L"Stop and save\t",L"停止並儲存\t",L"停止并保存\t"};
 inline constexpr Phrase resumeRec{L"Resume recording",L"繼續錄影",L"继续录屏"};
 inline constexpr Phrase pauseRec{L"Pause recording",L"暫停錄影",L"暂停录屏"};
@@ -91,7 +93,7 @@ inline constexpr Phrase folderError{L"Cannot open this folder.",L"無法開啟�
 inline constexpr Phrase keyChanged{L"Shortcut updated",L"快捷鍵已設定",L"快捷键已设置"};
 inline constexpr Phrase audioChanged{L"Audio source updated",L"錄音來源已設定",L"录音来源已设置"};
 inline constexpr Phrase keyBusy{L"Shortcut already in use. Keeping ",L"這組快捷鍵已被占用，仍使用 ",L"此快捷键已被占用，仍使用 "};
-inline constexpr Phrase helpTitle{L"QuickShot  1.2.1     Free • Runs locally\n\n",L"QuickShot  1.2.1     免費 • 本機處理\n\n",L"QuickShot  1.2.1     免费 • 本地处理\n\n"};
+inline constexpr Phrase helpTitle{L"QuickShot  2.0.0     Free • Runs locally\n\n",L"QuickShot  2.0.0     免費 • 本機處理\n\n",L"QuickShot  2.0.0     免费 • 本地处理\n\n"};
 inline constexpr Phrase helpText{L"    Select an area / stop recording\nEnter / Ctrl + C    Copy only. Paste with Ctrl + V.\nCtrl + S / Shift + Enter    Save PNG only\nTo save after copying, use Save last screenshot in the tray menu before replacing the clipboard.\nR    Record MP4 (choose audio in the tray menu)\nCtrl + Z    Undo the last mark\nAlt + P    Pause / resume when available\nEsc or right-click    Cancel selection\n\nDrag an edge to resize. Use arrow keys to move the selection.\nCtrl + A selects the screen under the pointer.",L"    框選範圍 / 停止錄影\nEnter / Ctrl + C    只複製，用 Ctrl + V 貼上\nCtrl + S / Shift + Enter    只儲存 PNG\n複製後想存檔，請在剪貼簿內容被取代前，從系統匣選「儲存上一張截圖」。\nR    錄製 MP4（系統匣可選錄音）\nCtrl + Z    復原標記\nAlt + P    暫停 / 繼續（若快捷鍵可用）\nEsc 或右鍵    取消框選\n\n拖動邊框調整大小，方向鍵微調位置。\nCtrl + A 選取游標所在螢幕。",L"    框选区域 / 停止录屏\nEnter / Ctrl + C    仅复制，用 Ctrl + V 粘贴\nCtrl + S / Shift + Enter    仅保存 PNG\n复制后想保存，请在剪贴板内容被替换前，从托盘菜单选择“保存上一张截图”。\nR    录制 MP4（在托盘菜单选择录音来源）\nCtrl + Z    撤销标注\nAlt + P    暂停 / 继续（快捷键可用时）\nEsc 或右键    取消框选\n\n拖动边框调整大小，使用方向键微调位置。\nCtrl + A 选择鼠标指针所在的屏幕。"};
 inline constexpr Phrase restored{L"QuickShot shortcut restored",L"QuickShot 快捷鍵已恢復",L"QuickShot 快捷键已恢复"};
 inline constexpr Phrase canceled{L"Recording canceled",L"已取消錄影",L"已取消录屏"};

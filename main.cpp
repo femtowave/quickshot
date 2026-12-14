@@ -98,7 +98,54 @@ void editTool(int which){
     InvalidateRect(wnd,nullptr,FALSE);
 }
 
+void notify(const wstring&, const wstring&,bool);
+void warn(const wstring&);
+wstring captureDirectory;
+// Keep the 1.2.2 preference when upgrading.
+constexpr wchar_t pngSetting[]=L"PngDirectory";
+void loadCaptureDirectory(){
+    wchar_t buffer[32768]={};DWORD bytes=sizeof(buffer);
+    if(RegGetValueW(HKEY_CURRENT_USER,prefKey,pngSetting,RRF_RT_REG_SZ,nullptr,buffer,&bytes)==ERROR_SUCCESS
+       && fs::path(buffer).is_absolute())captureDirectory=buffer;
+}
+HRESULT verifyDirectory(const wstring& directory){
+    GUID guid;wchar_t name[40];
+    HRESULT result=CoCreateGuid(&guid);
+    if(FAILED(result))return result;
+    if(!StringFromGUID2(guid,name,40))return E_FAIL;
+    auto probe=fs::path(directory)/(wstring(L".QuickShot-")+name+L".tmp");
+    HANDLE file=CreateFileW(probe.c_str(),GENERIC_WRITE|DELETE,0,nullptr,CREATE_NEW,
+                            FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
+    DWORD count=0;
+    if(!WriteFile(file,"x",1,&count,nullptr))result=HRESULT_FROM_WIN32(GetLastError());
+    else if(count!=1)result=E_FAIL;
+    CloseHandle(file);
+    return result;
+}
+void chooseCaptureDirectory(){
+    ComPtr<IFileOpenDialog> picker;
+    HRESULT result=CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker));
+    FILEOPENDIALOGOPTIONS options{};
+    if(SUCCEEDED(result))result=picker->GetOptions(&options);
+    if(SUCCEEDED(result))result=picker->SetOptions(options|FOS_PICKFOLDERS|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST|FOS_NOCHANGEDIR);
+    if(SUCCEEDED(result))result=picker->SetTitle(ui::chooseFolder());
+    if(SUCCEEDED(result))result=picker->Show(wnd);
+    if(result==HRESULT_FROM_WIN32(ERROR_CANCELLED))return;
+    ComPtr<IShellItem> item;
+    if(SUCCEEDED(result))result=picker->GetResult(&item);
+    PWSTR raw=nullptr;
+    if(SUCCEEDED(result))result=item->GetDisplayName(SIGDN_FILESYSPATH,&raw);
+    if(FAILED(result)){CoTaskMemFree(raw);warn(ui::folderError());return;}
+    wstring path(raw);CoTaskMemFree(raw);
+    result=verifyDirectory(path);
+    if(FAILED(result)){warn(wstring(ui::unwritable())+L"\n"+path+L"\n"+std::to_wstring(HRESULT_CODE(result)));return;}
+    auto status=RegSetKeyValueW(HKEY_CURRENT_USER,prefKey,pngSetting,REG_SZ,path.c_str(),DWORD((path.size()+1)*sizeof(wchar_t)));
+    if(status!=ERROR_SUCCESS){warn(ui::preferenceError());return;}
+    captureDirectory=path;notify(ui::chooseFolder(),path,false);
+}
 wstring folder(bool movie){
+    if(!captureDirectory.empty())return captureDirectory;
     PWSTR path=nullptr;
     check(SHGetKnownFolderPath(movie?FOLDERID_Videos:FOLDERID_Pictures,KF_FLAG_CREATE,nullptr,&path));
     wstring dir=wstring(path)+L"\\QuickShot";
@@ -111,7 +158,7 @@ wstring filename(bool movie){
     wchar_t s[80];
     swprintf_s(s,L"\\QuickShot_%04u%02u%02u_%02u%02u%02u_%03u.%s",
         t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,t.wMilliseconds,movie?L"mp4":L"png");
-    return folder(movie)+s;
+    return (fs::path(folder(movie))/(s+1)).wstring();
 }
 void notify(const wstring& title, const wstring& note,bool error=false){
     tray.uFlags=NIF_INFO;
@@ -459,6 +506,7 @@ void menu(){
     AppendMenuW(list,MF_SEPARATOR,0,nullptr);
     if(mode==Ready && pending && GetClipboardOwner()==wnd)
         AppendMenuW(list,MF_STRING,8,ui::saveLast());
+    AppendMenuW(list,MF_STRING|(mode==Ready?0:MF_GRAYED),9,ui::chooseFolder());
     AppendMenuW(list,MF_STRING,3,ui::openPictures());
     AppendMenuW(list,MF_STRING,4,ui::openVideos());
     AppendMenuW(list,MF_STRING|(withCursor?MF_CHECKED:0)|(mode==Ready?0:MF_GRAYED),5,ui::showCursor());
@@ -481,6 +529,7 @@ void menu(){
     if(id==1)trigger();
     else if(id==2)pauseRec();
     else if(id==8)saveLast();
+    else if(id==9 && mode==Ready)chooseCaptureDirectory();
     else if(id==3 || id==4){
         try{ShellExecuteW(nullptr,L"open",folder(id==4).c_str(),nullptr,nullptr,SW_SHOW);}
         catch(...){warn(ui::folderError());}
@@ -629,7 +678,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR args,int){
         0,0,1,1,nullptr,nullptr,instance,nullptr);
     if(!wnd)return 1;
     taskbar=RegisterWindowMessageW(L"TaskbarCreated");
-    ui::current=ui::load();
+    ui::current=ui::load();loadCaptureDirectory();
     setupKey();addIcon();
     if(binding!=preferred)notify(ui::fallback(),wstring(choices[preferred].name)+ui::busyPrefix()+key+ui::busySuffix());
     else if(!wcsstr(args,L"/startup"))notify(ui::ready(),key+ui::readyHint());

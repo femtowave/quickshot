@@ -120,6 +120,22 @@ int main(){
     selectSample();press(VK_RETURN);assert(pending);
     fake::owner=nullptr;saveLast();assert(!pending && fs::is_empty(fake::root));
     puts("Busy clipboard, cancel, save retry, tray, Save, Ctrl+S, Shift+Enter, mask pixels and clipboard replacement OK");
+    auto custom=fake::root/L"自選 PNG folder";
+    fs::create_directory(custom);captureDirectory=custom.wstring();
+    assert(SUCCEEDED(verifyDirectory(captureDirectory)) && fs::is_empty(custom));
+    assert(FAILED(verifyDirectory((custom/L"missing").wstring())));
+    int originalLookups=fake::lookups;
+    selectSample();press(VK_RETURN);assert(fs::is_empty(custom));
+    saveLast();
+    int files=0;
+    for(auto& f:fs::directory_iterator(custom)){
+        assert(f.path().extension()==L".png");
+        {Bitmap bitmap(f.path().c_str());assert(bitmap.GetWidth()==480 && bitmap.GetHeight()==160);}
+        ++files;fs::remove(f.path());
+    }
+    assert(files==1 && originalLookups==fake::lookups);
+    assert(fs::path(filename(true)).parent_path()==custom && originalLookups==fake::lookups);fs::remove(custom);
+    puts("Custom Unicode PNG directory, write probe cleanup and no autosave OK");
     fake::empty();fs::remove(fake::root);
     DestroyWindow(wnd);GdiplusShutdown(token);
 }
