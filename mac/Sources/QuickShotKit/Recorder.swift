@@ -171,6 +171,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 AVVideoAverageBitRateKey: min(max(w * h * 5, 1_000_000), 32_000_000),
                 AVVideoExpectedSourceFrameRateKey: Self.fps,
                 AVVideoMaxKeyFrameIntervalKey: Self.fps * 2,
+                // With reordered frames, a skipped frame can make a later fragment fail (-16341) and end the recording.
+                AVVideoAllowFrameReorderingKey: false,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             ] as [String: Any],
         ])
