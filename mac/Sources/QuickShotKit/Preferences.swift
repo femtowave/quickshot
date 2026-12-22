@@ -1,6 +1,6 @@
 import AppKit
 
-public enum Sound: Int, CaseIterable {
+public enum Sound: Int, CaseIterable, Sendable {
     case silent, system, microphone, mixed
     var name: String { UI.audio[rawValue] }
     var usesSystem: Bool { self == .system || self == .mixed }

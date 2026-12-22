@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  test:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -16,16 +16,32 @@ jobs:
       - name: Test
         run: mac/build.sh test
         env:
-          QUICKSHOT_OUTPUT: ${{ runner.temp }}/quickshot-tests
-      - name: Build the app and disk image
-        run: mac/build.sh
+          QUICKSHOT_OUTPUT: ${{ runner.temp }}/output
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: QuickShot-macOS-tests
-          path: ${{ runner.temp }}/quickshot-tests
+          path: ${{ runner.temp }}/output
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the app and disk image
+        run: mac/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: QuickShot-macOS
           path: build/mac/QuickShot-macOS.dmg
           if-no-files-found: error
+      - name: Drive the app with keyboard and mouse events
+        run: |
+          mkdir -p "$RUNNER_TEMP/output"
+          swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: QuickShot-macOS-smoke
+          path: ${{ runner.temp }}/output

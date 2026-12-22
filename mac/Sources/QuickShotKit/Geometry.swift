@@ -3,12 +3,12 @@ import Foundation
 // Selection and toolbar geometry, in physical pixels with a top-left origin.
 // It mirrors selection.h and the layout code in main.cpp.
 
-public struct Point: Equatable {
+public struct Point: Equatable, Sendable {
     public var x: Int, y: Int
     public init(_ x: Int, _ y: Int) { self.x = x; self.y = y }
 }
 
-public struct Box: Equatable {
+public struct Box: Equatable, Sendable {
     public var left = 0, top = 0, right = 0, bottom = 0
     public init() {}
     public init(left: Int, top: Int, right: Int, bottom: Int) {

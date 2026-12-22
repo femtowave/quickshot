@@ -54,6 +54,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
     private var audioFormat: CMAudioFormatDescription?
     private var mixer = Mixer()
     private var audioBacklog: [CMSampleBuffer] = []
+    private(set) var busyTicks = 0
 
     public init(_ request: Request) { self.request = request }
 
@@ -229,7 +230,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
             let elapsed = Self.now() - origin
             let frame = max(next, Int(elapsed * Double(Self.fps)))
             skipped += frame - next
-            if try append(frame) { lastWritten = frame } else { skipped += 1 }
+            if try append(frame) { lastWritten = frame } else { skipped += 1; busyTicks += 1 }
             next = frame + 1
             collect(origin: origin, from: resumedAt, to: .infinity)
             try writeSound(until: Int((elapsed - Self.audioDelay) * Double(Mixer.rate)))
@@ -237,7 +238,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
             if let problem = lock.withLock({ audioProblem }) { throw CaptureError(message: problem) }
 
             let delay = origin + Double(next) / Double(Self.fps) - Self.now()
-            if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
+            // The default tolerance is large enough to miss frames.
+            if delay > 0 { try await Task.sleep(for: .seconds(delay), tolerance: .zero) }
         }
         // Let the last sound arrive, then trim it to the length of the video.
         if request.sound != .silent && !paused {

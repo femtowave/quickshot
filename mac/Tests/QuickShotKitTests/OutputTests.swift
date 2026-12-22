@@ -25,8 +25,12 @@ final class OutputTests: XCTestCase {
         return ctx.makeImage()!
     }
     private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
-        let c = NSBitmapImageRep(cgImage: image).colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
-        return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+        // Read raw bytes. NSColor conversions go through calibrated RGB and shift the values.
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
+        return bytes[..<3].map(Int.init)
     }
 
     func testOverlayInAllLanguages() throws {
@@ -116,7 +120,7 @@ final class OutputTests: XCTestCase {
             recorder.stop()
             let outcome = await task.value
             guard case .saved(let skipped, false) = outcome else { XCTFail("\(outcome)"); continue }
-            print("\(sound): \(skipped) frames skipped")
+            print("\(sound): \(skipped) frames skipped, \(recorder.busyTicks) while the encoder was busy")
 
             let asset = AVURLAsset(url: file)
             let duration = try await asset.load(.duration).seconds
