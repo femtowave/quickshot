@@ -219,10 +219,30 @@ public final class Recorder: NSObject, @unchecked Sendable {
     }
     private static func wait(_ seconds: Double) { wait(until: now() + seconds) }
 
+    /// On a busy Mac, even the highest ordinary priority wakes up tens of
+    /// milliseconds late. Each tick needs little work, but on time.
+    private static func requestRealTime() {
+        var base = mach_timebase_info()
+        mach_timebase_info(&base)
+        let ticks = { (ms: Double) in UInt32(ms * 1e6 * Double(base.denom) / Double(base.numer)) }
+        var policy = thread_time_constraint_policy(period: ticks(1000 / Double(fps)), computation: ticks(5), constraint: ticks(15), preemptible: 1)
+        let count = MemoryLayout<thread_time_constraint_policy>.size / MemoryLayout<integer_t>.size
+        withUnsafeMutablePointer(to: &policy) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: count) {
+                // Recording still works at ordinary priority if this is refused.
+                _ = thread_policy_set(pthread_mach_thread_np(pthread_self()), thread_policy_flavor_t(THREAD_TIME_CONSTRAINT_POLICY),
+                                      $0, mach_msg_type_number_t(count))
+            }
+        }
+    }
+
     /// The frame clock blocks, so it gets its own thread instead of a shared one.
     private func runLoop() async throws -> Int? {
         try await withCheckedThrowingContinuation { done in
-            let thread = Thread { done.resume(with: Result { try self.loop() }) }
+            let thread = Thread {
+                Self.requestRealTime()
+                done.resume(with: Result { try self.loop() })
+            }
             thread.name = "QuickShot.clock"
             thread.qualityOfService = .userInteractive
             thread.start()
