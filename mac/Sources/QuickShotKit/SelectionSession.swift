@@ -51,8 +51,10 @@ final class SelectionSession {
         current.panel.makeFirstResponder(current.view)
         updateCursor()
     }
+    func hide() { for display in displays { display.panel.orderOut(nil) } }
     func close() {
-        for display in displays { display.view.session = nil; display.panel.orderOut(nil) }
+        for display in displays { display.view.session = nil }
+        hide()
         NSCursor.arrow.set()
     }
     private func refresh() { for display in displays { display.view.needsDisplay = true } }
@@ -106,6 +108,8 @@ final class SelectionSession {
         if drawing {
             marks[marks.count - 1].b = p
             drawing = false
+            // A click leaves nothing visible, but would still block recording.
+            if marks.last?.a == p { marks.removeLast() }
         } else if displays[index].selection.drag != .idle {
             displays[index].selection.end(p)
         }
@@ -113,7 +117,7 @@ final class SelectionSession {
         updateCursor()
     }
     func mouseMoved(_ index: Int, _ p: Point) {
-        guard displays[index].selection.drag == .idle, !drawing else { return }
+        guard displays[index].selection.drag == .idle, !drawing, displays[index].box.contains(p) else { return }
         let anySelection = displays.contains { $0.selection.valid }
         let before = action(index, displays[index].selection.pointer)
         displays[index].selection.update(p)

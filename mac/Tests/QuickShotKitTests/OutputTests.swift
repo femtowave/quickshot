@@ -88,6 +88,32 @@ final class OutputTests: XCTestCase {
         try XCTSkipUnless(CGPreflightScreenCaptureAccess(), "Screen recording permission is not granted here")
     }
 
+    /// Float32 buffers in the layouts that microphones and ScreenCaptureKit deliver.
+    func testAudioLayouts() throws {
+        func buffer(_ data: [Float], channels: UInt32, planar: Bool, rate: Double = 48_000) throws -> CMSampleBuffer {
+            let size: UInt32 = planar ? 4 : 4 * channels
+            var asbd = AudioStreamBasicDescription(
+                mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | (planar ? kAudioFormatFlagIsNonInterleaved : 0),
+                mBytesPerPacket: size, mFramesPerPacket: 1, mBytesPerFrame: size, mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0)
+            var format: CMAudioFormatDescription?
+            CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+            var block: CMBlockBuffer?
+            CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: data.count * 4, blockAllocator: nil, customBlockSource: nil,
+                                               offsetToData: 0, dataLength: data.count * 4, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+            _ = data.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: data.count * 4) }
+            var out: CMSampleBuffer?
+            CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: format!,
+                                                                 sampleCount: data.count / Int(channels), presentationTimeStamp: .zero, packetDescriptions: nil, sampleBufferOut: &out)
+            return try XCTUnwrap(out)
+        }
+        XCTAssertEqual(Recorder.stereo(try buffer([1, 2, 3], channels: 1, planar: false)), [1, 1, 2, 2, 3, 3])
+        XCTAssertEqual(Recorder.stereo(try buffer([1, 2, 3, 4], channels: 2, planar: false)), [1, 2, 3, 4])
+        XCTAssertEqual(Recorder.stereo(try buffer([1, 2, 3, 4], channels: 2, planar: true)), [1, 3, 2, 4])
+        XCTAssertEqual(Recorder.stereo(try buffer([1, 2, 3, 4, 5, 6], channels: 3, planar: false)), [1, 2, 4, 5])
+        XCTAssertNil(Recorder.stereo(try buffer([1, 2], channels: 1, planar: false, rate: 44_100)))
+    }
+
     func testCaptureDisplays() async throws {
         try needScreen()
         let images = try await Screenshot.captureDisplays()
@@ -97,6 +123,18 @@ final class OutputTests: XCTestCase {
             XCTAssertEqual([image.width, image.height], [mode.pixelWidth, mode.pixelHeight])
             try Screenshot.png(image, scale: 1)!.write(to: folder.appendingPathComponent("display-\(id).png"))
         }
+    }
+
+    private func peak(_ asset: AVAsset, _ track: AVAssetTrack) throws -> Float {
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
+        reader.add(output)
+        reader.startReading()
+        var peak: Float = 0
+        while let buffer = output.copyNextSampleBuffer() { peak = max(peak, Recorder.stereo(buffer)?.map(abs).max() ?? 0) }
+        return peak
     }
 
     func testRecordWithPause() async throws {
@@ -109,6 +147,11 @@ final class OutputTests: XCTestCase {
             try? FileManager.default.removeItem(at: file)
             let recorder = Recorder(.init(display: id, area: Box(40, 20, 640, 360), scale: CGFloat(image.width) / bounds.width,
                                           cursor: true, sound: sound, file: file))
+            let player = Process()
+            player.executableURL = URL(fileURLWithPath: "/bin/bash")
+            player.arguments = ["-c", "for i in 1 2 3 4 5 6; do afplay /System/Library/Sounds/Submarine.aiff || exit; done"]
+            if sound == .system { try player.run() }
+            defer { if player.isRunning { player.terminate() } }
             let task = Task { await recorder.run() }
             for _ in 0..<1000 where !recorder.ready { try await Task.sleep(nanoseconds: 10_000_000) }
             XCTAssertTrue(recorder.ready)
@@ -119,10 +162,11 @@ final class OutputTests: XCTestCase {
             try await Task.sleep(nanoseconds: 1_500_000_000)
             recorder.stop()
             let outcome = await task.value
-            guard case .saved(let skipped, false) = outcome else { XCTFail("\(outcome)"); continue }
+            guard case .saved(let skipped, nil) = outcome else { XCTFail("\(outcome)"); continue }
+            let expected = Double(recorder.milliseconds * Recorder.fps / 1000)
+            XCTAssertLessThan(Double(skipped), max(3, expected * 0.1), "The frame clock is late")
             print("\(sound): \(skipped) frames skipped, \(recorder.busyTicks) while the encoder was busy")
 
-            for (i, d) in recorder.diag.enumerated() { print("DIAG \(sound) \(i) late \(Int(d.0 * 1000)) append \(Int(d.1 * 1000)) rest+sleep \(Int(d.2 * 1000))") }
             let asset = AVURLAsset(url: file)
             let duration = try await asset.load(.duration).seconds
             XCTAssertEqual(duration, 3, accuracy: 0.5) // the pause is left out
@@ -135,6 +179,7 @@ final class OutputTests: XCTestCase {
             if let audio = tracks.first {
                 let range = try await audio.load(.timeRange)
                 XCTAssertEqual(range.duration.seconds, duration, accuracy: 0.1)
+                print("system audio peak \(try peak(asset, audio))")
             }
             XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + ".part.mp4"))
         }

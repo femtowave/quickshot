@@ -74,15 +74,23 @@ final class Toast {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
-        stack.wantsLayer = true
-        stack.layer?.backgroundColor = Painter.ink.cgColor
-        stack.layer?.cornerRadius = 12
-        let size = stack.fittingSize, area = screen.visibleFrame
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let card = NSView()
+        card.wantsLayer = true
+        card.layer?.backgroundColor = Painter.ink.cgColor
+        card.layer?.cornerRadius = 12
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: 16),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            card.bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 12),
+        ])
+        let size = card.fittingSize, area = screen.visibleFrame
         let panel = floatingPanel(CGRect(x: area.maxX - size.width - 12, y: area.maxY - size.height - 12,
                                          width: size.width, height: size.height))
         panel.ignoresMouseEvents = true
-        panel.contentView = stack
+        panel.contentView = card
         panel.orderFrontRegardless()
         self.panel = panel
         hide = Task { [weak self] in

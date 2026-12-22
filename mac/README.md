@@ -1,6 +1,6 @@
 # QuickShot for macOS
 
-A native Swift version of QuickShot 2.0 for macOS 14 Sonoma or later, on Apple silicon and Intel. It follows the Windows app: press **⌥S** (Option + S), drag a rectangle, then press **Enter** to copy or **R** to record. [繁體中文](#繁體中文)
+A native Swift version of QuickShot 2 for macOS 14 Sonoma or later, on Apple silicon and Intel. It follows the Windows app: press **⌥S** (Option + S), drag a rectangle, then press **Enter** to copy or **R** to record. [繁體中文](#繁體中文)
 
 ## Install
 
@@ -8,7 +8,7 @@ A native Swift version of QuickShot 2.0 for macOS 14 Sonoma or later, on Apple s
 2. The build is not notarized by Apple, so macOS blocks the first launch. Open it once, then choose **System Settings → Privacy & Security → Open Anyway**.
 3. Press **⌥S**. Allow QuickShot under **Privacy & Security → Screen & System Audio Recording**, then quit and reopen it.
 
-Unsigned builds change identity with every version. If captures stop working after an update, remove QuickShot from that list and add it again.
+Unsigned builds change identity with every version. If captures stop working after an update, remove QuickShot from that list and add it again. macOS may also ask from time to time whether QuickShot can keep recording the screen.
 
 ## Controls
 
@@ -32,11 +32,12 @@ The menu bar icon has the folder, audio source, shortcut, language and login set
 - A selection stays on one display. macOS does not let a window span displays by default.
 - Clicking the menu bar icon always opens the menu.
 - **Open at login** is off until you turn it on.
-- If macOS stops the capture, QuickShot saves what it recorded so far.
+- Recordings above 4096 pixels on a side, or 4096 × 2160 in total, are scaled down to fit instead of refused. A 5K screen records at about 3960 × 2230.
+- If macOS stops the capture, the microphone is unplugged or the disk is almost full, QuickShot saves what it recorded so far. After a crash, the **.part.mp4** file in the recordings folder usually plays up to the last few seconds.
 
 ## Build and test
 
-You need Xcode 15.3 or later, or its command line tools.
+You need Xcode 15.3 or later.
 
 ~~~sh
 mac/build.sh test
@@ -56,3 +57,5 @@ The second command creates **build/mac/QuickShot.app** and **QuickShot-macOS.dmg
 操作與 Windows 版相同：拖曳框選後，按 **Enter** 或 **⌘C** 複製、**⌘S** 存成 PNG、**R** 錄影，再按一次 **⌥S** 停止。**⌥P** 暫停或繼續。資料夾、錄音來源、快捷鍵和語言都在選單列圖示裡。
 
 更新版本後如果無法截圖，請在「螢幕與系統錄音」清單移除 QuickShot，再重新加入。
+
+與 Windows 版不同的地方：一次只能在一個螢幕上框選；點選單列圖示一律打開選單；「登入時自動開啟」預設關閉，可在選單開啟；超過 4096 × 2160 像素的錄影會自動縮小。如果系統中止擷取、麥克風被拔除或磁碟快滿，會先儲存已錄下的內容。

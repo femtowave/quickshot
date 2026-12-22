@@ -15,6 +15,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var bar: RecordingBar?
     private var barTimer: Timer?
     private var screens: [CGRect] = []
+    private var captures = 0
 
     private var binding: Int?
     private var sound = Sound.silent
@@ -48,7 +49,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         if binding != nil && binding != preferred { toast.show(UI.fallback, UI.fallbackHint + keyName) }
         else if binding == nil { toast.show(UI.ready, UI.keyNone) }
-        else { toast.show(UI.ready, keyName + UI.readyHint) }
+        else if !openedAtLogin { toast.show(UI.ready, keyName + UI.readyHint) }
+    }
+    private var openedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == AEEventID(kAEOpenApplication) else { return false }
+        return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
     }
     /// Opening the app again starts a capture, as on Windows.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -63,10 +68,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
     private func updateIcon() {
         let recording = mode == .recording || mode == .finishing
-        let image = NSImage(systemSymbolName: recording ? "record.circle.fill" : "camera.viewfinder", accessibilityDescription: "QuickShot")
+        var image = NSImage(systemSymbolName: recording ? "record.circle.fill" : "camera.viewfinder", accessibilityDescription: "QuickShot")
+        // The menu bar ignores contentTintColor for template images.
+        if recording { image = image?.withSymbolConfiguration(.init(paletteColors: [.white, .systemRed])) }
         image?.isTemplate = !recording
         statusItem?.button?.image = image
-        statusItem?.button?.contentTintColor = recording ? .systemRed : nil
         statusItem?.button?.toolTip = "QuickShot   \(keyName)"
     }
     @objc private func screensChanged() {
@@ -74,7 +80,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         let now = NSScreen.screens.map(\.frame)
         guard now != screens else { return }
         screens = now
-        if mode == .selecting { dismiss() } else if mode == .recording { stop() }
+        if mode == .selecting { dismiss() } else if mode == .recording { NSLog("The displays changed"); stop() }
     }
     @objc private func housekeeping() {
         if let pending, NSPasteboard.general.changeCount != pending.change { self.pending = nil }
@@ -91,11 +97,14 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     private func warn(_ message: String, _ note: String = "", settings: String? = nil) {
         toast.close()
+        // A modal alert drops to a level below the overlay, whatever level it is given.
+        if mode == .selecting { session?.hide() }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message
         alert.informativeText = note
         alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        alert.window.preventsApplicationTerminationWhenModal = false
         if settings != nil { alert.addButton(withTitle: UI.openSettings) }
         alert.addButton(withTitle: UI.close)
         NSApp.activate(ignoringOtherApps: true)
@@ -120,6 +129,12 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
     private func begin() {
         guard mode == .ready else { return }
+        // The overlay would cover an open dialog and get no input itself.
+        if let dialog = NSApp.modalWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            dialog.makeKeyAndOrderFront(nil)
+            return
+        }
         guard CGPreflightScreenCaptureAccess() else {
             // The first request shows the system's own dialog.
             let asked = Preferences.askedForScreen
@@ -130,10 +145,23 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
             return
         }
         mode = .capturing
+        captures += 1
+        let capture = captures
         toast.close()
+        // The capture service can hang. Do not leave the shortcut dead.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, self.mode == .capturing, self.captures == capture else { return }
+            self.captures += 1
+            self.mode = .ready
+            self.warn(UI.noDesktop)
+        }
         Task {
-            guard let images = try? await Screenshot.captureDisplays(),
-                  let session = SelectionSession(images: images, sound: sound) else {
+            let images = try? await Screenshot.captureDisplays()
+            guard captures == capture else { return }
+            // Help can open while the screen is being captured.
+            if NSApp.modalWindow != nil { mode = .ready; return }
+            guard let images, let session = SelectionSession(images: images, sound: sound) else {
                 mode = .ready
                 warn(UI.noDesktop)
                 return
@@ -206,6 +234,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
             file = try CaptureFiles.newFile(movie: true)
             try CaptureFiles.checkWritable(file.deletingLastPathComponent())
         } catch { warn(UI.initFailed, error.localizedDescription); return }
+        if CaptureFiles.isAlmostFull(file) { warn(UI.diskLow); return }
         dismiss()
 
         let scale = display.scale, frame = display.screen.frame
@@ -252,15 +281,19 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         recorder = nil
         hotKeys.unregister(HotKeys.pause)
         mode = .ready
+        if quitWhenDone {
+            // Never hold up logging out with a dialog.
+            NSApp.reply(toApplicationShouldTerminate: true)
+            return
+        }
         switch outcome {
         case .canceled: toast.show(UI.canceled, UI.noFrames)
-        case .saved(_, interrupted: true): toast.show(UI.interrupted, file.path)
+        case .saved(_, let reason?): toast.show(UI.interrupted, "\(reason)\n\(file.path)")
         case .saved(let skipped, _) where skipped > 0: toast.show(UI.lostFrames, "\(UI.skipped)\(skipped)\n\(file.path)")
         case .saved: toast.show(UI.videoSaved, file.path)
         case .failed(let reason, let partial):
             warn(UI.failed, reason + (partial.map { "\n\n\(UI.partial)\n\($0.path)" } ?? ""))
         }
-        if quitWhenDone { NSApp.reply(toApplicationShouldTerminate: true) }
     }
     private func askForMicrophone() {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -333,6 +366,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         picker.canCreateDirectories = true
         picker.message = UI.chooseFolder
         picker.prompt = UI.choose
+        picker.preventsApplicationTerminationWhenModal = false
         NSApp.activate(ignoringOtherApps: true)
         guard picker.runModal() == .OK, let folder = picker.url else { return }
         do {
@@ -378,6 +412,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         alert.messageText = "QuickShot \(version)"
         alert.informativeText = "\(UI.helpTitle)\n\n\(keyName)\(UI.helpText)"
         alert.addButton(withTitle: UI.close)
+        alert.window.preventsApplicationTerminationWhenModal = false
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
