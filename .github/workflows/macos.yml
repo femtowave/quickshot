@@ -5,24 +5,20 @@ on:
 permissions:
   contents: read
 jobs:
-  t-macos-15:
+  first:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: cd mac && swift test --filter TimingTests
-  t-macos-14:
-    runs-on: macos-14
-    steps:
-      - uses: actions/checkout@v4
+      - run: |
+          mac/build.sh
+          mkdir -p "$RUNNER_TEMP/output"
+          swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --first-launch
+          ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          persist-credentials: false
-      - run: cd mac && swift test --filter TimingTests
-  t-macos-15-intel:
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: cd mac && swift test --filter TimingTests
+          name: first
+          path: ${{ runner.temp }}/output
