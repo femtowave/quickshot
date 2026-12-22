@@ -8,7 +8,7 @@ CAPTION "QuickShot"
 FONT 10,"Segoe UI"
 BEGIN
     ICON 1, 50, 13, 12, 24, 24
-    LTEXT "QuickShot   2.0.0", 51, 44, 10, 230, 12
+    LTEXT "QuickShot   2.0.1", 51, 44, 10, 230, 12
     LTEXT "", 52, 44, 24, 230, 14
     CONTROL "", 53, "Static", SS_ETCHEDHORZ, 12, 43, 262, 1
     AUTORADIOBUTTON "English", 100, 16, 54, 78, 16, WS_GROUP | WS_TABSTOP

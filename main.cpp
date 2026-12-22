@@ -382,7 +382,8 @@ void dismiss(){
     canvas.reset();desktop.reset();
 }
 void begin(){
-    if(mode!=Ready)return;
+    // An open dialog disables this window, so the selection would get no input.
+    if(mode!=Ready || !IsWindowEnabled(wnd))return;
     try{
         desk=box(GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN),
                  GetSystemMetrics(SM_CXVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN));
@@ -594,7 +595,8 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(GetFileAttributesW(part.c_str())!=INVALID_FILE_ATTRIBUTES)
                 msgText+=ui::partial()+part;
             warn(msgText);
-        }else{
+        }else if(rec.early)notify(ui::stoppedEarly(),rec.result);
+        else{
             unsigned lost=rec.dropped.load();
             notify(lost?ui::lostFrames():ui::videoSaved(),
                    lost?ui::skippedPrefix()+std::to_wstring(lost)+ui::skippedSuffix()+rec.result:rec.result);
@@ -636,7 +638,10 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(!sel.valid() || sel.drag!=Selection::Idle || prev!=action(pt))InvalidateRect(h,nullptr,FALSE);}
         return 0;
     case WM_LBUTTONUP:
-        if(mode==Select && drawing){marks.back().b=pt;endPen();InvalidateRect(h,nullptr,FALSE);return 0;}
+        if(mode==Select && drawing){marks.back().b=pt;endPen();
+            // A click leaves nothing useful, but would still block recording.
+            if(marks.back().a.x==pt.x && marks.back().a.y==pt.y)marks.pop_back();
+            InvalidateRect(h,nullptr,FALSE);return 0;}
         if(mode==Select && sel.drag!=Selection::Idle){
             sel.end(pt);ReleaseCapture();InvalidateRect(h,nullptr,FALSE);}
         return 0;
