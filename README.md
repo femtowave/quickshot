@@ -2,7 +2,7 @@
 
 A free Windows screen capture tool from [FemtoWave](https://github.com/femtowave). Press **Alt + S**, drag a rectangle, then press **Enter** to copy without saving a file or **R** to start recording. Press the same capture shortcut to finish the MP4.
 
-[Download for Windows x64](https://github.com/femtowave/quickshot/releases/latest) · [Report a problem](https://github.com/femtowave/quickshot/issues) · [繁體中文](#繁體中文)
+[Download for Windows x64](https://github.com/femtowave/quickshot/releases/latest) · [macOS version](mac/README.md) · [Report a problem](https://github.com/femtowave/quickshot/issues) · [繁體中文](#繁體中文)
 
 ![QuickShot selecting a chart and adding an arrow](preview.png)
 

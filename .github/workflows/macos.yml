@@ -1,0 +1,72 @@
+name: Build macOS app
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test
+        run: mac/build.sh test
+        env:
+          QUICKSHOT_OUTPUT: ${{ runner.temp }}/output
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: QuickShot-macOS-tests-${{ matrix.os }}
+          path: ${{ runner.temp }}/output
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the app and disk image
+        run: mac/build.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: QuickShot-macOS-${{ matrix.os }}
+          path: build/mac/QuickShot-macOS.dmg
+          if-no-files-found: error
+      - name: Drive the app with keyboard and mouse events
+        run: |
+          mkdir -p "$RUNNER_TEMP/output"
+          swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output"
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --crash
+          hdiutil create -quiet -size 500m -fs HFS+ -volname Small "$RUNNER_TEMP/small.dmg"
+          hdiutil attach -quiet -nobrowse "$RUNNER_TEMP/small.dmg"
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --disk=/Volumes/Small
+      - name: Repeat on virtual Retina displays
+        run: |
+          clang -fobjc-arc -Wl,-undefined,dynamic_lookup mac/Tests/virtual.m -framework Foundation -framework CoreGraphics -o "$RUNNER_TEMP/virtual"
+          for size in "1440 900" "2560 1440"; do
+            out="$RUNNER_TEMP/output/retina-${size% *}"
+            mkdir -p "$out"
+            "$RUNNER_TEMP/virtual" $size & display=$!
+            sleep 8
+            "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$out"
+            "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$out" --full
+            kill $display
+            sleep 3
+          done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: QuickShot-macOS-smoke-${{ matrix.os }}
+          path: ${{ runner.temp }}/output

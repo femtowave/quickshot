@@ -4,3 +4,4 @@ build/
 *.pdb
 *.user
 __pycache__/
+.build/
