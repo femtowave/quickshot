@@ -8,7 +8,7 @@ A native Swift version of QuickShot 2.0 for macOS 14 Sonoma or later, on Apple s
 2. The build is not notarized by Apple, so macOS blocks the first launch. Open it once, then choose **System Settings → Privacy & Security → Open Anyway**.
 3. Press **⌥S**. Allow QuickShot under **Privacy & Security → Screen & System Audio Recording**, then quit and reopen it.
 
-Unsigned builds change identity with every version. If captures stop working after an update, remove QuickShot from that list and add it again.
+Unsigned builds change identity with every version. If captures stop working after an update, remove QuickShot from that list and add it again. macOS may also ask from time to time whether QuickShot can keep recording the screen.
 
 ## Controls
 
@@ -32,7 +32,7 @@ The menu bar icon has the folder, audio source, shortcut, language and login set
 - A selection stays on one display. macOS does not let a window span displays by default.
 - Clicking the menu bar icon always opens the menu.
 - **Open at login** is off until you turn it on.
-- If macOS stops the capture, QuickShot saves what it recorded so far.
+- If macOS stops the capture or the microphone is unplugged, QuickShot saves what it recorded so far.
 
 ## Build and test
 
