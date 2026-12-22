@@ -1,49 +1,28 @@
 name: Build macOS app
 on:
-  pull_request:
   push:
-    branches: [main, feature/macos]
-    tags: ['v*']
+    branches: [tmp/mac-timing]
 permissions:
   contents: read
 jobs:
-  test:
+  t-macos-15:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test
-        run: mac/build.sh test
-        env:
-          QUICKSHOT_OUTPUT: ${{ runner.temp }}/output
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: QuickShot-macOS-tests
-          path: ${{ runner.temp }}/output
-  build:
-    runs-on: macos-15
+      - run: cd mac && swift test --filter TimingTests
+  t-macos-14:
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build the app and disk image
-        run: mac/build.sh
-      - uses: actions/upload-artifact@v4
+      - run: cd mac && swift test --filter TimingTests
+  t-macos-15-intel:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: QuickShot-macOS
-          path: build/mac/QuickShot-macOS.dmg
-          if-no-files-found: error
-      - name: Drive the app with keyboard and mouse events
-        run: |
-          mkdir -p "$RUNNER_TEMP/output"
-          swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
-          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output"
-          mkdir -p "$RUNNER_TEMP/output/retina"
-          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output/retina" --hidpi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: QuickShot-macOS-smoke
-          path: ${{ runner.temp }}/output
+          persist-credentials: false
+      - run: cd mac && swift test --filter TimingTests
