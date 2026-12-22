@@ -52,6 +52,14 @@ func overlayVisible(_ pid: pid_t) -> Bool {
         return r.width >= screen.width && r.height >= screen.height
     }
 }
+func messageVisible(_ pid: pid_t) -> Bool {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return !overlayVisible(pid) && list.contains {
+        guard ($0[kCGWindowOwnerPID as String] as? pid_t) == pid, let b = $0[kCGWindowBounds as String] as? NSDictionary,
+              let r = CGRect(dictionaryRepresentation: b) else { return false }
+        return r.width > 200 && r.height > 100
+    }
+}
 func wait(_ seconds: Double, for condition: () -> Bool) -> Bool {
     let end = Date(timeIntervalSinceNow: seconds)
     while !condition() { if Date() > end { return false }; pause(0.1) }
@@ -177,6 +185,12 @@ if let disk {
     pause(2)
     screenshot("disk-2-refused")
     check(files(.moviesDirectory, "mp4").count == known + 1, "No recording starts on a full disk")
+    check(messageVisible(pid), "The message is not hidden by the selection")
+    key(36) // Return
+    check(wait(3) { overlayVisible(pid) }, "The selection comes back after the message")
+    pause(0.5)
+    key(15)
+    check(wait(3) { messageVisible(pid) }, "R works again after the message")
     // An open message must not hold up quitting.
     NSRunningApplication(processIdentifier: pid)?.terminate()
     check(wait(10) { !quickShot.isRunning }, "QuickShot quits with a message open")

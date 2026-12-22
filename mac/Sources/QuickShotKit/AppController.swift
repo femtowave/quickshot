@@ -68,10 +68,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
     private func updateIcon() {
         let recording = mode == .recording || mode == .finishing
-        let image = NSImage(systemSymbolName: recording ? "record.circle.fill" : "camera.viewfinder", accessibilityDescription: "QuickShot")
-        image?.isTemplate = true
+        var image = NSImage(systemSymbolName: recording ? "record.circle.fill" : "camera.viewfinder", accessibilityDescription: "QuickShot")
+        // The menu bar ignores contentTintColor for template images.
+        if recording { image = image?.withSymbolConfiguration(.init(paletteColors: [.white, .systemRed])) }
+        image?.isTemplate = !recording
         statusItem?.button?.image = image
-        statusItem?.button?.contentTintColor = recording ? .systemRed : nil
         statusItem?.button?.toolTip = "QuickShot   \(keyName)"
     }
     @objc private func screensChanged() {
@@ -96,6 +97,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     private func warn(_ message: String, _ note: String = "", settings: String? = nil) {
         toast.close()
+        // A modal alert drops to a level below the overlay, whatever level it is given.
+        if mode == .selecting { session?.hide() }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message

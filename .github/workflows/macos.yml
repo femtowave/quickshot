@@ -10,14 +10,14 @@ jobs:
   test:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Test
         run: mac/build.sh test
         env:
           QUICKSHOT_OUTPUT: ${{ runner.temp }}/output
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: QuickShot-macOS-tests
@@ -25,12 +25,12 @@ jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Build the app and disk image
         run: mac/build.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: QuickShot-macOS
           path: build/mac/QuickShot-macOS.dmg
@@ -57,7 +57,7 @@ jobs:
             kill $display
             sleep 3
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: QuickShot-macOS-smoke
