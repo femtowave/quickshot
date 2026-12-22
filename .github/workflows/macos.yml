@@ -6,12 +6,17 @@ permissions:
   contents: read
 jobs:
   stress:
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+        mode: [fast, paced]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
           swiftc -O -suppress-warnings stress.swift -o "$RUNNER_TEMP/stress"
-          "$RUNNER_TEMP/stress" 8 "$RUNNER_TEMP"
+          "$RUNNER_TEMP/stress" 10 "$RUNNER_TEMP" ${{ matrix.mode }}

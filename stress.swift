@@ -1,6 +1,7 @@
 // Which writer setting makes AVAssetWriter fail part-way? 12 real-time writers, 3 for each setting.
 import AVFoundation
 setvbuf(stdout, nil, _IOLBF, 0)
+let paced = CommandLine.arguments.contains("paced")
 let minutes = Double(CommandLine.arguments[1])!, folder = CommandLine.arguments[2], w = 400, h = 250
 func buffer(_ v: UInt8) -> CVPixelBuffer {
     var b: CVPixelBuffer?
@@ -37,6 +38,7 @@ final class Job: @unchecked Sendable {
                 print("BROKE \(name) at \(Double(n) / 30) s: \(e.code) underlying \(String(describing: e.userInfo[NSUnderlyingErrorKey]))")
                 return
             }
+            if paced { usleep(useconds_t(max(0, start + Double(n) / 30 - CACurrentMediaTime()) * 1e6)) }
             guard input.isReadyForMoreMediaData else { usleep(1000); continue }
             autoreleasepool { _ = adaptor.append(pictures[(n / 3) % 2], withPresentationTime: CMTime(value: CMTimeValue(n * 20), timescale: 600)) }
             state = state &* 1664525 &+ 1013904223
@@ -49,7 +51,7 @@ final class Job: @unchecked Sendable {
     var skips: Bool { name.contains("skips") }
 }
 let group = DispatchGroup()
-for i in ["1", "2-skips"] {
+for i in paced ? ["1"] : ["1", "2-skips"] {
     for (name, f, r) in [("fragments+reorder", true, true), ("fragments", true, false), ("reorder", false, true)] {
         let job = Job("\(name)-\(i)", fragments: f, reorder: r)
         group.enter()
