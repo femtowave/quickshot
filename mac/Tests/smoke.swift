@@ -230,5 +230,18 @@ _ = wait(8) { overlayVisible(pid) }
 key(53) // Escape
 check(wait(3) { !overlayVisible(pid) }, "Escape cancels")
 check(quickShot.isRunning, "QuickShot is still running")
-quickShot.terminate()
+
+let earlier = files(.moviesDirectory, "mp4").count
+pause(0.5)
+key(1, .maskAlternate)
+_ = wait(8) { overlayVisible(pid) }
+pause(0.5)
+drag((200, 150), (600, 400))
+key(15)
+pause(3)
+NSRunningApplication(processIdentifier: pid)?.terminate() // the same request as Quit or logging out
+check(wait(10) { !quickShot.isRunning }, "Quitting while recording ends the app")
+let final = files(.moviesDirectory, "mp4")
+check(final.count == earlier + 1 && final.allSatisfy { !$0.path.hasSuffix(".part.mp4") && AVURLAsset(url: $0).duration.seconds > 1 }, "Quitting saves the recording")
+if quickShot.isRunning { quickShot.terminate() }
 exit(failures == 0 ? 0 : 1)
