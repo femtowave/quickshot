@@ -15,6 +15,8 @@ if "%1"=="test" (
   verify.exe || exit /b 1
   cl %FLAGS% ..\verify_output.cpp %LIBS% /link /SUBSYSTEM:CONSOLE || exit /b 1
   verify_output.exe || exit /b 1
+  cl %FLAGS% ..\verify_recording.cpp %LIBS% /link /SUBSYSTEM:CONSOLE || exit /b 1
+  verify_recording.exe || exit /b 1
   exit /b 0
 )
 rc /nologo /fo app.res ..\app.rc || exit /b 1
