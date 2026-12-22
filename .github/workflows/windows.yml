@@ -27,3 +27,10 @@ jobs:
             build/QuickShot.exe
             build/QuickShotSetup.exe
           if-no-files-found: error
+      - name: Upgrade the published version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v2.0.0 -p QuickShotSetup.exe -D old
+          ./upgrade.ps1 old/QuickShotSetup.exe build/QuickShotSetup.exe build/QuickShot.exe

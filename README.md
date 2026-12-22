@@ -42,7 +42,7 @@ Recording starts with sound off at each launch. Before recording, open the tray 
 
 Marks appear in PNG files only. QuickShot blocks recording until you undo all marks. Anything visible inside the live region, including notifications, may appear in the video. Do not rely on the selection overlay to hide content.
 
-The encoder targets 30 fps H.264 MP4 with optional 48 kHz stereo AAC. Throughput depends on the PC. Each side must be between 32 and 4096 pixels, with at most 4096 × 2160 encoded pixels. Odd dimensions are padded to even sizes. Some encoders have lower limits. Protected video, secure desktops and some full-screen apps may not capture correctly. Wait for recording to finish before shutdown.
+The encoder targets 30 fps H.264 MP4 with optional 48 kHz stereo AAC. Throughput depends on the PC. Each side must be between 32 and 4096 pixels, with at most 4096 × 2160 encoded pixels. Odd dimensions are padded to even sizes. Some encoders have lower limits. Protected video, secure desktops and some full-screen apps may not capture correctly. The PC and display stay awake while recording. Signing out finishes the current recording first, but stop it yourself before a shutdown when you can.
 
 ## Build and test
 
@@ -54,7 +54,7 @@ build.cmd test
 python installer.py
 ~~~
 
-The first command builds the app. The second runs selection and rendering checks, writes a PNG, and encodes silent and two-tone test clips. The installer script needs Python 3, makecab and Windows Installer. Distribute **build/QuickShotSetup.exe**. It contains the MSI and language picker. Running the internal MSI directly skips the language picker.
+The first command builds the app. The second runs selection and rendering checks, writes a PNG, and encodes silent and two-tone test clips. It also records part of the screen for a few seconds, so it needs an interactive desktop. The installer script needs Python 3, makecab and Windows Installer. Distribute **build/QuickShotSetup.exe**. It contains the MSI and language picker. Running the internal MSI directly skips the language picker.
 
 ## Contributing
 

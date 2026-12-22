@@ -26,6 +26,9 @@ inline int width(RECT r) {return r.right-r.left;}
 inline int height(RECT r) {return r.bottom-r.top;}
 inline void check(HRESULT hr) { if (FAILED(hr)) throw hr; }
 
+#ifdef QUICKSHOT_TEST
+static std::atomic<bool> failGrab{false};
+#endif
 struct Surface {
     HDC dc=nullptr;
     HBITMAP bitmap=nullptr;
@@ -52,6 +55,9 @@ struct Surface {
         if(!dc || !bitmap || !(prev=SelectObject(dc,bitmap))) throw E_OUTOFMEMORY;
     }
     void grab(RECT area,bool cursor){
+#ifdef QUICKSHOT_TEST
+        if(failGrab)throw E_ACCESSDENIED;
+#endif
         HDC screen=GetDC(nullptr);
         if(!screen){auto reason=GetLastError();throw HRESULT_FROM_WIN32(reason?reason:ERROR_ACCESS_DENIED);}
         BOOL ok=screen && BitBlt(dc,0,0,width(area),height(area),screen,area.left,area.top,SRCCOPY|CAPTUREBLT);
@@ -169,8 +175,9 @@ struct Pipeline {
     size_t limit;
     bool finished=false;
     std::atomic<HRESULT> error{S_OK};
+    std::atomic<bool>* completed=nullptr;
     std::thread thread;
-    Pipeline(const wstring& path,int w,int h,bool audio,bool* unsupported=nullptr){
+    Pipeline(const wstring& path,int w,int h,bool audio,bool* unsupported=nullptr,std::atomic<bool>* whole=nullptr):completed(whole){
         limit=std::clamp<size_t>((128ULL*1024*1024)/(4ull*w*h),2,60);
         thread=std::thread([=]{
             auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
@@ -197,6 +204,7 @@ struct Pipeline {
                     }
                 }
                 enc.finish();
+                if(completed)*completed=true;
             }catch(HRESULT e){error=e;}
             catch(...){error=E_FAIL;}
             if(mf)MFShutdown();
@@ -285,10 +293,16 @@ struct Recording {
     std::thread worker;
     wstring result;
     bool videoInputUnsupported=false;
+    std::atomic<bool> completed{false},early{false};
+    // Leave room to finish the file and for Windows itself.
+    static bool almostFull(const wstring& file){
+        ULARGE_INTEGER left;
+        return GetDiskFreeSpaceExW(fs::path(file).parent_path().c_str(),&left,nullptr,nullptr) && left.QuadPart<300000000;
+    }
     ~Recording(){join();}
     void join(){stop=true;if(worker.joinable())worker.join();}
     void start(HWND host, RECT area, wstring file,bool cursor,int soundMode=0){
-        stop=false;paused=false;ready=false;ms=0;dropped=0;result=file;videoInputUnsupported=false;
+        stop=false;paused=false;ready=false;ms=0;dropped=0;result=file;videoInputUnsupported=false;completed=false;early=false;
         worker=std::thread([=]{
             HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             bool com=SUCCEEDED(hr);
@@ -301,7 +315,7 @@ struct Recording {
                 Surface frame;frame.init((width(area)+1)&~1,(height(area)+1)&~1);
                 Sound sound;sound.open(soundMode);
                 // The UI reads this flag only after both worker threads have joined.
-                Pipeline pipe(tmp,frame.w,frame.h,soundMode!=0,&videoInputUnsupported);made=true;
+                Pipeline pipe(tmp,frame.w,frame.h,soundMode!=0,&videoInputUnsupported,&completed);made=true;
                 DwmFlush();
                 using Clock=std::chrono::steady_clock;
                 // The encoder can buffer work. Give the short, time-critical
@@ -325,6 +339,7 @@ struct Recording {
                     if(capture)frame.grab(area,cursor);
                     dropped+=unsigned(n-frames.next)+(capture?0u:1u);
                     frames.tick(n,capture);
+                    if(n/Encoder::fps!=ms/1000 && almostFull(file)){early=true;stop=true;}
                     ms=unsigned(n*1000/Encoder::fps);
                     timer.wait(origin+std::chrono::microseconds((frames.next*1000000+Encoder::fps-1)/Encoder::fps));
                 }
@@ -333,6 +348,8 @@ struct Recording {
             }catch(HRESULT e){hr=e;}
             catch(...){hr=E_FAIL;}
             if(com)CoUninitialize();
+            // Capture or sound failed, but the encoder finished what it had.
+            if(FAILED(hr) && hr!=E_ABORT && completed && MoveFileW(tmp.c_str(),file.c_str())){hr=S_OK;early=true;}
             if(FAILED(hr)&&made){
                 if(hr==E_ABORT)DeleteFileW(tmp.c_str());
                 // Preserve non-empty partial files for possible recovery.

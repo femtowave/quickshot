@@ -74,6 +74,26 @@ int main(){
     expect(lost<=std::max(3u,total/10),"The frame clock is on time");
     expect(!awake(),"The display may sleep again afterwards");
 
+    // Losing the capture or the disk space must keep what was recorded.
+    startRecording();pump(1000);
+    rec.early=true;stop();pump(10000,true);
+    expect(seconds(rec.result)>0.5,"A recording that stops early is saved");
+    startRecording();pump(1000);
+    failGrab=true;pump(10000,true);failGrab=false;
+    printf("%.2f seconds before the capture failed\n",seconds(rec.result));
+    expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A failed capture keeps the recording");
+
+    // A click with a tool selected leaves no invisible mark behind.
+    begin();sel.r=box(40,40,640,360);editTool(1);
+    procedure(wnd,WM_LBUTTONDOWN,0,MAKELPARAM(300,200));procedure(wnd,WM_LBUTTONUP,0,MAKELPARAM(300,200));
+    expect(marks.empty(),"A click draws no mark");
+    procedure(wnd,WM_LBUTTONDOWN,0,MAKELPARAM(300,200));procedure(wnd,WM_LBUTTONUP,0,MAKELPARAM(340,260));
+    expect(marks.size()==1,"A drag draws a mark");
+    dismiss();
+    EnableWindow(wnd,FALSE);begin();
+    expect(mode==Ready,"The shortcut waits while a dialog is open");
+    EnableWindow(wnd,TRUE);
+
     // Windows ends the process right after this message returns.
     startRecording();pump(1000);
     SendMessageW(wnd,WM_ENDSESSION,TRUE,0);
