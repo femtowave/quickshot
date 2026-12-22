@@ -1,6 +1,7 @@
 #include "selection.h"
 #include "language.h"
 #include <shellapi.h>
+#include <imm.h>
 #include <memory>
 using namespace Gdiplus;
 
@@ -381,7 +382,8 @@ void dismiss(){
     canvas.reset();desktop.reset();
 }
 void begin(){
-    if(mode!=Ready)return;
+    // An open dialog disables this window, so the selection would get no input.
+    if(mode!=Ready || !IsWindowEnabled(wnd))return;
     try{
         desk=box(GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN),
                  GetSystemMetrics(SM_CXVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN));
@@ -442,6 +444,7 @@ void record(){
     dismiss();
     try{
         auto name=filename(true);
+        if(Recording::almostFull(name)){warn(ui::diskLow());return;}
         int tw=px(279),th=px(48),gap=px(10);
         int x=fit(area.right-tw,m.left+gap,m.right-gap-tw), y=area.bottom+gap;
         if(y+th>m.bottom)y=area.top-gap-th;
@@ -557,6 +560,12 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     POINT pt={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     if(msg==taskbar && taskbar){addIcon();return 0;}
     switch(msg){
+    // Chinese input methods would turn the R shortcut into VK_PROCESSKEY.
+    case WM_CREATE:ImmAssociateContext(h,nullptr);return 0;
+    // Windows may end the process when this returns, so finish the MP4 first.
+    case WM_ENDSESSION:
+        if(wp && (mode==Record || mode==Finishing)){mode=Finishing;rec.join();}
+        return 0;
     case WM_DESTROYCLIPBOARD:pending.reset();return 0;
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
@@ -572,7 +581,7 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(lp==WM_RBUTTONUP)menu();
         else if(lp==WM_LBUTTONUP)trigger();
         return 0;
-    case WM_DISPLAYCHANGE:if(mode==Select)dismiss();else stop();return 0;
+    case WM_DISPLAYCHANGE:if(mode==Select)dismiss();else if(mode==Record){rec.early=true;stop();}return 0;
     case WM_TIMER:
         if(wp==2 && mode==Ready && binding!=preferred && bindKey(preferred))notify(ui::restored(),key);
         if(wp==1 && mode==Record)InvalidateRect(h,nullptr,FALSE);return 0;
@@ -587,7 +596,8 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(GetFileAttributesW(part.c_str())!=INVALID_FILE_ATTRIBUTES)
                 msgText+=ui::partial()+part;
             warn(msgText);
-        }else{
+        }else if(rec.early)notify(ui::stoppedEarly(),(Recording::almostFull(rec.result)?ui::diskLow()+wstring(L"\n"):wstring())+rec.result);
+        else{
             unsigned lost=rec.dropped.load();
             notify(lost?ui::lostFrames():ui::videoSaved(),
                    lost?ui::skippedPrefix()+std::to_wstring(lost)+ui::skippedSuffix()+rec.result:rec.result);
@@ -629,7 +639,10 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(!sel.valid() || sel.drag!=Selection::Idle || prev!=action(pt))InvalidateRect(h,nullptr,FALSE);}
         return 0;
     case WM_LBUTTONUP:
-        if(mode==Select && drawing){marks.back().b=pt;endPen();InvalidateRect(h,nullptr,FALSE);return 0;}
+        if(mode==Select && drawing){marks.back().b=pt;endPen();
+            // A click leaves nothing useful, but would still block recording.
+            if(marks.back().a.x==pt.x && marks.back().a.y==pt.y)marks.pop_back();
+            InvalidateRect(h,nullptr,FALSE);return 0;}
         if(mode==Select && sel.drag!=Selection::Idle){
             sel.end(pt);ReleaseCapture();InvalidateRect(h,nullptr,FALSE);}
         return 0;

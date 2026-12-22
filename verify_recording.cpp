@@ -1,0 +1,120 @@
+// Record the real screen through the app's own window procedure.
+// Needs an interactive desktop. Exits with 1 if any check fails.
+#define QUICKSHOT_TEST
+#define NOMINMAX
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <cstdio>
+#include <powrprof.h>
+#include <imm.h>
+#pragma comment(lib,"powrprof.lib")
+#pragma comment(lib,"imm32.lib")
+static int warnings=0;
+#define MessageBoxW(w,text,...) (++warnings,wprintf(L"warning: %ls\n",text),IDOK)
+#include "main.cpp"
+
+static int failures=0;
+void expect(bool ok,const char* what){
+    printf("%s %s\n",ok?"PASS":"FAIL",what);fflush(stdout);
+    if(!ok)++failures;
+}
+void pump(int ms,bool untilReady=false){
+    auto end=GetTickCount64()+ms;
+    do{
+        MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}
+        if(untilReady && mode==Ready)return;
+        Sleep(5);
+    }while(GetTickCount64()<end);
+}
+bool awake(){
+    ULONG state=0;
+    CallNtPowerInformation(SystemExecutionState,nullptr,0,&state,sizeof(state));
+    return (state&ES_DISPLAY_REQUIRED) && (state&ES_SYSTEM_REQUIRED);
+}
+void startRecording(){
+    begin();
+    sel.r=box(40,40,640,360);
+    record();
+    for(int i=0;i<1000 && mode==Record && !rec.ready;i++)pump(10);
+}
+double seconds(const wstring& file){
+    ComPtr<IMFSourceReader> reader;PROPVARIANT v;PropVariantInit(&v);
+    if(FAILED(MFCreateSourceReaderFromURL(file.c_str(),nullptr,&reader)))return -1;
+    if(FAILED(reader->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE,MF_PD_DURATION,&v)))return -1;
+    return v.uhVal.QuadPart/1e7;
+}
+int main(){
+    CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    GdiplusStartupInput input;ULONG_PTR token;GdiplusStartup(&token,&input,nullptr);
+    MFStartup(MF_VERSION);
+    captureDirectory=(fs::current_path()/L"recordings").wstring();
+    fs::remove_all(captureDirectory);fs::create_directory(captureDirectory);
+    WNDCLASSW wc={};wc.lpfnWndProc=procedure;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=ClassName;
+    RegisterClassW(&wc);
+    wnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,ClassName,L"QuickShot",WS_POPUP,0,0,1,1,nullptr,nullptr,wc.hInstance,nullptr);
+    if(!wnd)return 1;
+
+    // With an input method attached, letters arrive as VK_PROCESSKEY and R does nothing.
+    HIMC ime=ImmGetContext(wnd);
+    expect(!ime,"Letter shortcuts bypass Chinese input methods");
+    if(ime)ImmReleaseContext(wnd,ime);
+
+    expect(!awake(),"The display may sleep while idle");
+    startRecording();
+    expect(mode==Record && rec.ready,"Recording starts");
+    pump(1500);
+    expect(awake(),"Recording keeps the PC and display awake");
+    pauseRec();pump(1500);pauseRec();pump(1500);
+    unsigned total=rec.ms*30/1000,lost=rec.dropped;
+    stop();pump(10000,true);
+    double length=seconds(rec.result);
+    printf("%.2f seconds, %u of %u frames skipped\n",length,lost,total);
+    expect(mode==Ready && warnings==0 && length>2.5 && length<3.6,"The clip leaves out the pause");
+    expect(lost<=std::max(3u,total/10),"The frame clock is on time");
+    expect(!awake(),"The display may sleep again afterwards");
+
+    // Losing the capture or the disk space must keep what was recorded.
+    startRecording();pump(1000);
+    fullDisk=true;pump(10000,true);
+    expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A disk that fills up stops and saves the recording");
+    startRecording();
+    expect(mode==Ready && warnings==1,"A full disk is reported before recording");
+    fullDisk=false;warnings=0;
+    startRecording();pump(1000);
+    failGrab=true;pump(10000,true);failGrab=false;
+    printf("%.2f seconds before the capture failed\n",seconds(rec.result));
+    expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A failed capture keeps the recording");
+
+    startRecording();pump(1000);
+    SendMessageW(wnd,WM_DISPLAYCHANGE,32,MAKELPARAM(1024,768));pump(10000,true);
+    expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A display change is reported as an early stop");
+
+    // With nothing recorded, no file is left behind.
+    begin();sel.r=box(40,40,640,360);failGrab=true;record();pump(10000,true);failGrab=false;
+    expect(mode==Ready && warnings==1 && !fs::exists(rec.result) && !fs::exists(rec.result+L".part.mp4"),"A recording without frames leaves no file");
+    warnings=0;
+
+    // A click with a tool selected leaves no invisible mark behind.
+    begin();sel.r=box(40,40,640,360);editTool(1);
+    procedure(wnd,WM_LBUTTONDOWN,0,MAKELPARAM(300,200));procedure(wnd,WM_LBUTTONUP,0,MAKELPARAM(300,200));
+    expect(marks.empty(),"A click draws no mark");
+    procedure(wnd,WM_LBUTTONDOWN,0,MAKELPARAM(300,200));procedure(wnd,WM_LBUTTONUP,0,MAKELPARAM(340,260));
+    expect(marks.size()==1,"A drag draws a mark");
+    dismiss();
+    EnableWindow(wnd,FALSE);begin();
+    expect(mode==Ready,"The shortcut waits while a dialog is open");
+    EnableWindow(wnd,TRUE);
+
+    // Windows ends the process right after this message returns.
+    startRecording();pump(1000);
+    SendMessageW(wnd,WM_ENDSESSION,TRUE,0);
+    auto clip=rec.result;
+    length=seconds(clip);
+    printf("%.2f seconds after sign-out\n",length);
+    expect(length>0.5,"Signing out saves the recording");
+    stop();pump(10000,true);
+    DestroyWindow(wnd);
+    MFShutdown();GdiplusShutdown(token);
+    return failures!=0;
+}
