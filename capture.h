@@ -296,6 +296,8 @@ struct Recording {
             bool made=false;
             try{
                 check(hr);
+                // Sleep would end a long recording. The state ends with this thread.
+                SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED);
                 Surface frame;frame.init((width(area)+1)&~1,(height(area)+1)&~1);
                 Sound sound;sound.open(soundMode);
                 // The UI reads this flag only after both worker threads have joined.
