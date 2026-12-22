@@ -27,7 +27,7 @@ inline int height(RECT r) {return r.bottom-r.top;}
 inline void check(HRESULT hr) { if (FAILED(hr)) throw hr; }
 
 #ifdef QUICKSHOT_TEST
-static std::atomic<bool> failGrab{false};
+static std::atomic<bool> failGrab{false},fullDisk{false};
 #endif
 struct Surface {
     HDC dc=nullptr;
@@ -296,6 +296,9 @@ struct Recording {
     std::atomic<bool> completed{false},early{false};
     // Leave room to finish the file and for Windows itself.
     static bool almostFull(const wstring& file){
+#ifdef QUICKSHOT_TEST
+        if(fullDisk)return true;
+#endif
         ULARGE_INTEGER left;
         return GetDiskFreeSpaceExW(fs::path(file).parent_path().c_str(),&left,nullptr,nullptr) && left.QuadPart<300000000;
     }
@@ -307,7 +310,7 @@ struct Recording {
             HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             bool com=SUCCEEDED(hr);
             wstring tmp=file+L".part.mp4";
-            bool made=false;
+            bool made=false,wrote=false;
             try{
                 check(hr);
                 // Sleep would end a long recording. The state ends with this thread.
@@ -338,7 +341,7 @@ struct Recording {
                     bool capture=pipe.available();
                     if(capture)frame.grab(area,cursor);
                     dropped+=unsigned(n-frames.next)+(capture?0u:1u);
-                    frames.tick(n,capture);
+                    frames.tick(n,capture);wrote|=capture;
                     if(n/Encoder::fps!=ms/1000 && almostFull(file)){early=true;stop=true;}
                     ms=unsigned(n*1000/Encoder::fps);
                     timer.wait(origin+std::chrono::microseconds((frames.next*1000000+Encoder::fps-1)/Encoder::fps));
@@ -349,9 +352,9 @@ struct Recording {
             catch(...){hr=E_FAIL;}
             if(com)CoUninitialize();
             // Capture or sound failed, but the encoder finished what it had.
-            if(FAILED(hr) && hr!=E_ABORT && completed && MoveFileW(tmp.c_str(),file.c_str())){hr=S_OK;early=true;}
+            if(FAILED(hr) && hr!=E_ABORT && wrote && completed && MoveFileW(tmp.c_str(),file.c_str())){hr=S_OK;early=true;}
             if(FAILED(hr)&&made){
-                if(hr==E_ABORT)DeleteFileW(tmp.c_str());
+                if(hr==E_ABORT || !wrote)DeleteFileW(tmp.c_str());
                 // Preserve non-empty partial files for possible recovery.
                 WIN32_FILE_ATTRIBUTE_DATA info={};
                 if(GetFileAttributesExW(tmp.c_str(),GetFileExInfoStandard,&info) && !info.nFileSizeHigh && !info.nFileSizeLow)
