@@ -103,6 +103,7 @@ inline constexpr Phrase inputError{L"Cannot configure MP4 video input (0x8000400
 inline constexpr Phrase partial{L"\n\nThe partial recording was kept. It may not play.\n",L"\n\n已保留部分檔案，可能無法播放。\n",L"\n\n已保留部分文件，可能无法播放。\n"};
 inline constexpr Phrase lostFrames{L"Recording saved with skipped frames",L"錄影已儲存，部分畫面未擷取",L"录屏已保存，部分画面未捕获"};
 inline constexpr Phrase stoppedEarly{L"The recording stopped early. Saved up to that point",L"錄影提前中止，已儲存先前的內容",L"录屏提前中止，已保存之前的内容"};
+inline constexpr Phrase diskLow{L"Less than 300 MB of disk space is left.",L"磁碟剩餘空間不到 300 MB。",L"磁盘剩余空间不足 300 MB。"};
 inline constexpr Phrase videoSaved{L"Recording saved",L"錄影已儲存",L"录屏已保存"};
 inline constexpr Phrase skippedPrefix{L"Frames skipped: ",L"略過 ",L"跳过 "};
 inline constexpr Phrase skippedSuffix{L"\n",L" 幀。\n",L" 帧。\n"};

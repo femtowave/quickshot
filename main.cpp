@@ -444,6 +444,7 @@ void record(){
     dismiss();
     try{
         auto name=filename(true);
+        if(Recording::almostFull(name)){warn(ui::diskLow());return;}
         int tw=px(279),th=px(48),gap=px(10);
         int x=fit(area.right-tw,m.left+gap,m.right-gap-tw), y=area.bottom+gap;
         if(y+th>m.bottom)y=area.top-gap-th;
@@ -595,7 +596,7 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(GetFileAttributesW(part.c_str())!=INVALID_FILE_ATTRIBUTES)
                 msgText+=ui::partial()+part;
             warn(msgText);
-        }else if(rec.early)notify(ui::stoppedEarly(),rec.result);
+        }else if(rec.early)notify(ui::stoppedEarly(),(Recording::almostFull(rec.result)?ui::diskLow()+wstring(L"\n"):wstring())+rec.result);
         else{
             unsigned lost=rec.dropped.load();
             notify(lost?ui::lostFrames():ui::videoSaved(),

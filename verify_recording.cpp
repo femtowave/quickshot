@@ -76,12 +76,20 @@ int main(){
 
     // Losing the capture or the disk space must keep what was recorded.
     startRecording();pump(1000);
-    rec.early=true;stop();pump(10000,true);
-    expect(seconds(rec.result)>0.5,"A recording that stops early is saved");
+    fullDisk=true;pump(10000,true);
+    expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A disk that fills up stops and saves the recording");
+    startRecording();
+    expect(mode==Ready && warnings==1,"A full disk is reported before recording");
+    fullDisk=false;warnings=0;
     startRecording();pump(1000);
     failGrab=true;pump(10000,true);failGrab=false;
     printf("%.2f seconds before the capture failed\n",seconds(rec.result));
     expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A failed capture keeps the recording");
+
+    // With nothing recorded, no file is left behind.
+    begin();sel.r=box(40,40,640,360);failGrab=true;record();pump(10000,true);failGrab=false;
+    expect(mode==Ready && warnings==1 && !fs::exists(rec.result) && !fs::exists(rec.result+L".part.mp4"),"A recording without frames leaves no file");
+    warnings=0;
 
     // A click with a tool selected leaves no invisible mark behind.
     begin();sel.r=box(40,40,640,360);editTool(1);
