@@ -3,6 +3,7 @@
 // Options:
 //          --first-launch opens the app without its permissions and only takes pictures.
 //          --full records the whole screen, --crash kills the app while it records,
+//          --disk=DIR records to a small disk with 350 to 550 MB free until it is almost full,
 //          --soak=N records N seconds and watches the memory.
 // The terminal needs the Accessibility and Screen Recording permissions.
 import AppKit
@@ -10,6 +11,7 @@ import AVFoundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let app = URL(fileURLWithPath: CommandLine.arguments[1]), output = CommandLine.arguments[2]
+let disk = CommandLine.arguments.first { $0.hasPrefix("--disk=") }.map { URL(fileURLWithPath: String($0.dropFirst(7)), isDirectory: true) }
 var failures = 0
 
 func pause(_ seconds: Double) { RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds)) }
@@ -56,7 +58,7 @@ func wait(_ seconds: Double, for condition: () -> Bool) -> Bool {
     return true
 }
 func files(_ directory: FileManager.SearchPathDirectory, _ ext: String) -> [URL] {
-    let folder = FileManager.default.urls(for: directory, in: .userDomainMask)[0].appendingPathComponent("QuickShot")
+    let folder = disk ?? FileManager.default.urls(for: directory, in: .userDomainMask)[0].appendingPathComponent("QuickShot")
     return ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == ext }
 }
 
@@ -124,6 +126,7 @@ let blink = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in pa
 
 let quickShot = Process()
 quickShot.executableURL = app.appendingPathComponent("Contents/MacOS/QuickShot")
+if let disk { quickShot.arguments = ["-CaptureDirectory", disk.path] }
 try quickShot.run()
 let pid = quickShot.processIdentifier
 pause(3)
@@ -156,6 +159,29 @@ if CommandLine.arguments.contains("--full") {
         check(AVURLAsset(url: clip).duration.seconds > 3, "The clip lasts \(AVURLAsset(url: clip).duration.seconds) seconds")
     }
     finishExtra()
+}
+if let disk {
+    start()
+    drag((200, 150), (600, 400))
+    key(15)
+    pause(5)
+    try Data(count: 260_000_000).write(to: disk.appendingPathComponent("filler"))
+    check(wait(15) { newest()?.path.hasSuffix(".part.mp4") == false }, "A disk that fills up stops the recording")
+    pause(0.5)
+    screenshot("disk-1-stopped")
+    let seconds = newest().map { AVURLAsset(url: $0).duration.seconds } ?? 0
+    check(seconds > 3, "\(seconds) seconds are saved")
+    start()
+    drag((200, 150), (600, 400))
+    key(15)
+    pause(2)
+    screenshot("disk-2-refused")
+    check(files(.moviesDirectory, "mp4").count == known + 1, "No recording starts on a full disk")
+    // An open message must not hold up quitting.
+    NSRunningApplication(processIdentifier: pid)?.terminate()
+    check(wait(10) { !quickShot.isRunning }, "QuickShot quits with a message open")
+    if quickShot.isRunning { quickShot.terminate() }
+    exit(failures == 0 ? 0 : 1)
 }
 if CommandLine.arguments.contains("--crash") {
     start()

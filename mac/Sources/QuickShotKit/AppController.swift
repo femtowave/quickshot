@@ -101,6 +101,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         alert.messageText = message
         alert.informativeText = note
         alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        alert.window.preventsApplicationTerminationWhenModal = false
         if settings != nil { alert.addButton(withTitle: UI.openSettings) }
         alert.addButton(withTitle: UI.close)
         NSApp.activate(ignoringOtherApps: true)
@@ -155,6 +156,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         Task {
             let images = try? await Screenshot.captureDisplays()
             guard captures == capture else { return }
+            // Help can open while the screen is being captured.
+            if NSApp.modalWindow != nil { mode = .ready; return }
             guard let images, let session = SelectionSession(images: images, sound: sound) else {
                 mode = .ready
                 warn(UI.noDesktop)
@@ -228,6 +231,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
             file = try CaptureFiles.newFile(movie: true)
             try CaptureFiles.checkWritable(file.deletingLastPathComponent())
         } catch { warn(UI.initFailed, error.localizedDescription); return }
+        if CaptureFiles.isAlmostFull(file) { warn(UI.diskLow); return }
         dismiss()
 
         let scale = display.scale, frame = display.screen.frame
@@ -281,7 +285,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
         switch outcome {
         case .canceled: toast.show(UI.canceled, UI.noFrames)
-        case .saved(_, interrupted: true): toast.show(UI.interrupted, file.path)
+        case .saved(_, interrupted: true): toast.show(UI.interrupted, (CaptureFiles.isAlmostFull(file) ? UI.diskLow + "\n" : "") + file.path)
         case .saved(let skipped, _) where skipped > 0: toast.show(UI.lostFrames, "\(UI.skipped)\(skipped)\n\(file.path)")
         case .saved: toast.show(UI.videoSaved, file.path)
         case .failed(let reason, let partial):
@@ -359,6 +363,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         picker.canCreateDirectories = true
         picker.message = UI.chooseFolder
         picker.prompt = UI.choose
+        picker.preventsApplicationTerminationWhenModal = false
         NSApp.activate(ignoringOtherApps: true)
         guard picker.runModal() == .OK, let folder = picker.url else { return }
         do {
@@ -404,6 +409,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         alert.messageText = "QuickShot \(version)"
         alert.informativeText = "\(UI.helpTitle)\n\n\(keyName)\(UI.helpText)"
         alert.addButton(withTitle: UI.close)
+        alert.window.preventsApplicationTerminationWhenModal = false
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
