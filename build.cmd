@@ -9,12 +9,14 @@ if not defined VSCMD_VER if defined VS call "%VS%\VC\Auxiliary\Build\vcvars64.ba
 if not defined VSCMD_VER (echo Please use a Visual Studio x64 developer command prompt. & exit /b 1)
 cd build
 set "FLAGS=/nologo /std:c++17 /EHsc /utf-8 /MT /O2 /W4 /wd4100 /wd4458 /wd4244 /wd4267 /wd4324"
-set "LIBS=user32.lib gdi32.lib gdiplus.lib dwmapi.lib ole32.lib mfplat.lib mfreadwrite.lib mfuuid.lib shell32.lib advapi32.lib uuid.lib"
+set "LIBS=user32.lib imm32.lib gdi32.lib gdiplus.lib dwmapi.lib ole32.lib mfplat.lib mfreadwrite.lib mfuuid.lib shell32.lib advapi32.lib uuid.lib"
 if "%1"=="test" (
   cl %FLAGS% ..\verify.cpp %LIBS% /link /SUBSYSTEM:CONSOLE || exit /b 1
   verify.exe || exit /b 1
   cl %FLAGS% ..\verify_output.cpp %LIBS% /link /SUBSYSTEM:CONSOLE || exit /b 1
   verify_output.exe || exit /b 1
+  cl %FLAGS% ..\verify_recording.cpp %LIBS% /link /SUBSYSTEM:CONSOLE || exit /b 1
+  verify_recording.exe || exit /b 1
   exit /b 0
 )
 rc /nologo /fo app.res ..\app.rc || exit /b 1

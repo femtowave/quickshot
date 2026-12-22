@@ -1,6 +1,7 @@
 #include "selection.h"
 #include "language.h"
 #include <shellapi.h>
+#include <imm.h>
 #include <memory>
 using namespace Gdiplus;
 
@@ -557,6 +558,12 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     POINT pt={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     if(msg==taskbar && taskbar){addIcon();return 0;}
     switch(msg){
+    // Chinese input methods would turn the R shortcut into VK_PROCESSKEY.
+    case WM_CREATE:ImmAssociateContext(h,nullptr);return 0;
+    // Windows may end the process when this returns, so finish the MP4 first.
+    case WM_ENDSESSION:
+        if(wp && (mode==Record || mode==Finishing)){mode=Finishing;rec.join();}
+        return 0;
     case WM_DESTROYCLIPBOARD:pending.reset();return 0;
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
