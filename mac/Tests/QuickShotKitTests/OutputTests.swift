@@ -1,0 +1,137 @@
+import AppKit
+import AVFoundation
+import XCTest
+@testable import QuickShotKit
+
+/// Checks against the real frameworks. Set QUICKSHOT_OUTPUT to keep the images and clips.
+final class OutputTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = ProcessInfo.processInfo.environment["QUICKSHOT_OUTPUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("QuickShotTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    private func render(_ w: Int, _ h: Int, _ draw: () -> Void) -> CGImage {
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        draw()
+        NSGraphicsContext.restoreGraphicsState()
+        return ctx.makeImage()!
+    }
+    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
+        let c = NSBitmapImageRep(cgImage: image).colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+        return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+    }
+
+    func testOverlayInAllLanguages() throws {
+        defer { UI.current = .english }
+        for language in Language.allCases {
+            UI.current = language
+            for (scale, name) in [(1, "1x"), (2, "2x")] as [(CGFloat, String)] {
+                let s = Int(scale), w = 860 * s, h = 520 * s
+                var selection = Selection(width: w, height: h, pointer: Point(0, 0))
+                selection.begin(Point(100 * s, 66 * s), 6); selection.end(Point(741 * s, 358 * s))
+                var o = Painter.Overlay(selection: selection, screen: Box(0, 0, w, h), sound: .mixed)
+                o.marks = [Mark(kind: .arrow, a: Point(570 * s, 126 * s), b: Point(492 * s, 200 * s)),
+                           Mark(kind: .box, a: Point(180 * s, 240 * s), b: Point(250 * s, 300 * s)),
+                           Mark(kind: .mask, a: Point(600 * s, 160 * s), b: Point(650 * s, 280 * s))]
+                o.tool = .arrow
+                let image = render(w, h) {
+                    NSColor(srgbRed: 0.6, green: 0.7, blue: 0.85, alpha: 1).setFill()
+                    CGRect(x: 0, y: 0, width: w, height: h).fill()
+                    Painter(scale: scale).overlay(o)
+                }
+                XCTAssertEqual(pixel(image, 620 * s, 200 * s), [12, 17, 23])
+                try Screenshot.png(image, scale: scale)!.write(to: folder.appendingPathComponent("overlay-\(language.tag)-\(name).png"))
+            }
+            let empty = render(860, 300) {
+                NSColor.gray.setFill(); CGRect(x: 0, y: 0, width: 860, height: 300).fill()
+                Painter(scale: 1).overlay(.init(selection: Selection(width: 860, height: 300, pointer: Point(200, 200)), screen: Box(0, 0, 860, 300)))
+            }
+            try Screenshot.png(empty, scale: 1)!.write(to: folder.appendingPathComponent("hint-\(language.tag).png"))
+            for (i, state) in [Painter.BarState.starting, .running(ms: 65_000), .paused(ms: 3_725_000), .saving(ms: 5000)].enumerated() {
+                let bar = render(558, 96) { Painter(scale: 2).recordingBar(state) }
+                try Screenshot.png(bar, scale: 2)!.write(to: folder.appendingPathComponent("bar-\(language.tag)-\(i).png"))
+            }
+        }
+    }
+
+    func testComposeKeepsPixelsAndOrientation() throws {
+        let source = render(200, 100) {
+            NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).setFill(); CGRect(x: 0, y: 0, width: 200, height: 50).fill()
+            NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1).setFill(); CGRect(x: 0, y: 50, width: 200, height: 50).fill()
+        }
+        let area = Box(20, 30, 100, 40)
+        let marks = [Mark(kind: .mask, a: Point(30, 35), b: Point(40, 40))]
+        let shot = try XCTUnwrap(Screenshot.compose(source, area: area, marks: marks, scale: 1))
+        XCTAssertEqual([shot.width, shot.height], [100, 40])
+        XCTAssertEqual(pixel(shot, 50, 5), [255, 0, 0])
+        XCTAssertEqual(pixel(shot, 50, 35), [0, 0, 255])
+        XCTAssertEqual(pixel(shot, 15, 7), [12, 17, 23])
+        XCTAssertEqual(pixel(shot, 15, 15), [255, 0, 0])
+        let png = try XCTUnwrap(Screenshot.png(shot, scale: 2))
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertEqual([rep.pixelsWide, rep.pixelsHigh, Int(rep.size.width.rounded())], [100, 40, 50])
+    }
+
+    private func needScreen() throws {
+        try XCTSkipUnless(CGPreflightScreenCaptureAccess(), "Screen recording permission is not granted here")
+    }
+
+    func testCaptureDisplays() async throws {
+        try needScreen()
+        let images = try await Screenshot.captureDisplays()
+        XCTAssertFalse(images.isEmpty)
+        for (id, image) in images {
+            let mode = try XCTUnwrap(CGDisplayCopyDisplayMode(id))
+            XCTAssertEqual([image.width, image.height], [mode.pixelWidth, mode.pixelHeight])
+            try Screenshot.png(image, scale: 1)!.write(to: folder.appendingPathComponent("display-\(id).png"))
+        }
+    }
+
+    func testRecordWithPause() async throws {
+        try needScreen()
+        for sound in [Sound.silent, .system] {
+            let images = try await Screenshot.captureDisplays()
+            let (id, image) = try XCTUnwrap(images.first)
+            let bounds = CGDisplayBounds(id)
+            let file = folder.appendingPathComponent("record-\(sound).mp4")
+            try? FileManager.default.removeItem(at: file)
+            let recorder = Recorder(.init(display: id, area: Box(40, 20, 640, 360), scale: CGFloat(image.width) / bounds.width,
+                                          cursor: true, sound: sound, file: file))
+            let task = Task { await recorder.run() }
+            for _ in 0..<1000 where !recorder.ready { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertTrue(recorder.ready)
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            recorder.paused = true
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            recorder.paused = false
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            recorder.stop()
+            let outcome = await task.value
+            guard case .saved(let skipped, false) = outcome else { XCTFail("\(outcome)"); continue }
+            print("\(sound): \(skipped) frames skipped")
+
+            let asset = AVURLAsset(url: file)
+            let duration = try await asset.load(.duration).seconds
+            XCTAssertEqual(duration, 3, accuracy: 0.5) // the pause is left out
+            let videos = try await asset.loadTracks(withMediaType: .video)
+            let video = try XCTUnwrap(videos.first)
+            let size = try await video.load(.naturalSize)
+            XCTAssertEqual(size, CGSize(width: 640, height: 360))
+            let tracks = try await asset.loadTracks(withMediaType: .audio)
+            XCTAssertEqual(tracks.count, sound == .silent ? 0 : 1)
+            if let audio = tracks.first {
+                let range = try await audio.load(.timeRange)
+                XCTAssertEqual(range.duration.seconds, duration, accuracy: 0.1)
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + ".part.mp4"))
+        }
+    }
+}

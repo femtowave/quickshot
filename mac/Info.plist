@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>QuickShot</string>
+	<key>CFBundleIconFile</key><string>QuickShot</string>
+	<key>CFBundleIdentifier</key><string>io.github.femtowave.quickshot</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hant</string><string>zh-Hans</string></array>
+	<key>CFBundleName</key><string>QuickShot</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>2.0.0</string>
+	<key>CFBundleVersion</key><string>2.0.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>LSUIElement</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 femtowave and QuickShot contributors. MIT License.</string>
+	<key>NSMicrophoneUsageDescription</key><string>QuickShot records the microphone only when you choose it as the audio source for a screen recording. 只有在您選擇麥克風作為錄影音源時才會錄音。</string>
+</dict>
+</plist>

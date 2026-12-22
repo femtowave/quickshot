@@ -1,0 +1,225 @@
+import AppKit
+
+public struct Mark {
+    public var kind: Tool
+    public var a: Point, b: Point
+    public init(kind: Tool, a: Point, b: Point) { self.kind = kind; self.a = a; self.b = b }
+}
+
+/// Draws the overlay and the recording bar into the current flipped
+/// graphics context, in physical pixels.
+struct Painter {
+    static let mint = color(87, 235, 205), white = color(248, 251, 255), dim = color(181, 200, 219)
+    static let ink = color(14, 28, 43), red = color(255, 93, 104)
+    private static let mark = color(255, 83, 63)
+
+    static func color(_ r: Int, _ g: Int, _ b: Int, _ a: Int = 255) -> NSColor {
+        NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: CGFloat(a) / 255)
+    }
+
+    let scale: CGFloat
+    func px(_ n: Int) -> Int { Int(CGFloat(n) * scale + 0.5) }
+
+    // MARK: Primitives
+
+    private func fill(_ r: Box, _ radius: Int, _ color: NSColor) {
+        color.setFill()
+        if radius == 0 { r.cgRect.fill(using: .sourceOver); return }
+        NSBezierPath(roundedRect: r.cgRect, xRadius: CGFloat(radius), yRadius: CGFloat(radius)).fill()
+    }
+    private func frame(_ r: Box, _ width: CGFloat, _ color: NSColor) {
+        color.setStroke()
+        let path = NSBezierPath(rect: r.cgRect)
+        path.lineWidth = width
+        path.stroke()
+    }
+    private func line(_ a: CGPoint, _ b: CGPoint, _ width: CGFloat, _ color: NSColor) {
+        color.setStroke()
+        let path = NSBezierPath()
+        path.move(to: a); path.line(to: b)
+        path.lineWidth = width
+        path.stroke()
+    }
+    private func dot(_ r: Box, _ color: NSColor) {
+        color.setFill()
+        NSBezierPath(ovalIn: r.cgRect).fill()
+    }
+    /// One line of text, centred in `r`.
+    private func text(_ r: Box, _ s: String, _ size: Int, _ color: NSColor, bold: Bool = false, mono: Bool = false) {
+        let weight: NSFont.Weight = bold ? .semibold : .regular
+        let font = mono ? NSFont.monospacedSystemFont(ofSize: CGFloat(size), weight: weight)
+                        : NSFont.systemFont(ofSize: CGFloat(size), weight: weight)
+        let string = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color])
+        let bounds = string.size()
+        string.draw(at: CGPoint(x: CGFloat(r.left) + (CGFloat(r.width) - bounds.width) / 2,
+                                y: CGFloat(r.top) + (CGFloat(r.height) - bounds.height) / 2))
+    }
+    private func panel(_ r: Box, _ px: (Int) -> Int) {
+        fill(r.inflated(px(3)).offset(0, px(2)), px(17), Self.color(0, 0, 0, 60))
+        fill(r, px(14), Self.ink)
+    }
+
+    // MARK: Marks
+
+    /// Marks use the same coordinates as `area`, which also clips them.
+    func marks(_ list: [Mark], in area: Box) {
+        guard !list.isEmpty else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        area.cgRect.clip()
+        for m in list {
+            let r = Box(min(m.a.x, m.b.x), min(m.a.y, m.b.y), abs(m.a.x - m.b.x), abs(m.a.y - m.b.y))
+            switch m.kind {
+            case .arrow: arrow(from: CGPoint(x: m.a.x, y: m.a.y), to: CGPoint(x: m.b.x, y: m.b.y))
+            case .box: frame(r, 3 * scale, Self.mark)
+            case .mask: fill(Box(r.left, r.top, r.width + 1, r.height + 1), 0, Self.color(12, 17, 23))
+            case .undo: break
+            }
+        }
+    }
+    private func arrow(from a: CGPoint, to b: CGPoint) {
+        let dx = b.x - a.x, dy = b.y - a.y, length = hypot(dx, dy)
+        guard length >= 1 else { return }
+        let width = 4 * scale, ux = dx / length, uy = dy / length
+        let head = min(5 * width, length), half = head * 0.4
+        let base = CGPoint(x: b.x - ux * head, y: b.y - uy * head)
+        if length > head { line(a, CGPoint(x: base.x + ux, y: base.y + uy), width, Self.mark) }
+        Self.mark.setFill()
+        let path = NSBezierPath()
+        path.move(to: b)
+        path.line(to: CGPoint(x: base.x - uy * half, y: base.y + ux * half))
+        path.line(to: CGPoint(x: base.x + uy * half, y: base.y - ux * half))
+        path.close()
+        path.fill()
+    }
+
+    // MARK: Selection overlay
+
+    struct Overlay {
+        var selection: Selection
+        var screen: Box
+        var marks: [Mark] = []
+        var drawing = false
+        var tool: Tool?
+        var sound = Sound.silent
+        /// Show the hint and guides only on the screen that holds the pointer.
+        var pointerHere = true
+    }
+
+    func overlay(_ o: Overlay) {
+        let r = o.selection.r, m = o.screen
+        let shade = Self.color(3, 12, 22, 119)
+        guard o.selection.valid else {
+            fill(m, 0, shade)
+            if o.pointerHere { hint(o.selection.pointer, m) }
+            return
+        }
+        for part in [Box(left: m.left, top: m.top, right: m.right, bottom: r.top),
+                     Box(left: m.left, top: r.bottom, right: m.right, bottom: m.bottom),
+                     Box(left: m.left, top: r.top, right: r.left, bottom: r.bottom),
+                     Box(left: r.right, top: r.top, right: m.right, bottom: r.bottom)]
+        where part.width > 0 && part.height > 0 { fill(part, 0, shade) }
+
+        marks(o.marks, in: r)
+        frame(Box(r.left - 1, r.top - 1, r.width + 2, r.height + 2), 2 * scale, Self.mint)
+        let s = px(4)
+        for x in [r.left, (r.left + r.right) / 2, r.right] {
+            for y in [r.top, (r.top + r.bottom) / 2, r.bottom]
+            where x == r.left || x == r.right || y == r.top || y == r.bottom {
+                dot(Box(x - s, y - s, 2 * s, 2 * s), Self.white)
+            }
+        }
+        let bar = Toolbar(selection: r, screen: m, scale: scale)
+        let badges = bar.badges(selection: r, screen: m)
+        let showTools = o.selection.drag == .idle && !o.drawing
+        var size = badges.size
+        if !showTools {
+            let y = r.top >= m.top + bar.px(40) ? r.top - bar.px(40) : r.top + bar.px(9)
+            size = Box(fit(r.left, m.left, m.right - size.width), y, size.width, size.height)
+        }
+        fill(size, bar.px(7), Self.ink)
+        text(size, "\(r.width) × \(r.height) px", bar.px(14), Self.mint, bold: true, mono: true)
+        guard showTools else { return }
+        toolbar(bar, o)
+        if o.sound != .silent {
+            fill(badges.audio, bar.px(7), Self.ink)
+            text(badges.audio, UI.audioBadge + o.sound.name, bar.px(13), Self.mint, bold: true)
+        }
+    }
+
+    private func hint(_ p: Point, _ m: Box) {
+        let x = (m.left + m.right - px(398)) / 2, y = m.top + px(37), h = px(54)
+        panel(Box(x, y, px(398), h), px)
+        text(Box(x + px(12), y, px(105), h), "QuickShot", px(17), Self.mint, bold: true)
+        text(Box(x + px(120), y, px(176), h), UI.select, px(14), Self.white)
+        text(Box(x + px(298), y, px(92), h), UI.cancel, px(13), Self.dim)
+        let guide = Self.color(132, 252, 228, 130)
+        let cx = CGFloat(p.x) + 0.5, cy = CGFloat(p.y) + 0.5
+        line(CGPoint(x: cx, y: CGFloat(m.top)), CGPoint(x: cx, y: CGFloat(m.bottom)), 1, guide)
+        line(CGPoint(x: CGFloat(m.left), y: cy), CGPoint(x: CGFloat(m.right), y: cy), 1, guide)
+    }
+
+    private func toolbar(_ bar: Toolbar, _ o: Overlay) {
+        let z = bar.px, x = bar.bounds.left, y = bar.bounds.top
+        let hover = bar.hit(o.selection.pointer)
+        let tile = { (a: Int, w: Int) in Box(x + z(a), y + z(7), z(w), z(42)) }
+        let at = { (a: Int, b: Int) in CGPoint(x: x + z(a), y: y + z(b)) }
+        let dark = Self.color(37, 53, 71), english = UI.current == .english
+        let main = z(english ? 13 : 15), pen = 2 * bar.zoom
+
+        panel(bar.bounds, z)
+        fill(tile(7, 118), z(9), hover == .copy ? Self.color(158, 255, 233) : Self.mint)
+        fill(tile(132, 98), z(9), hover == .save ? Self.color(58, 85, 100) : dark)
+        fill(tile(236, 114), z(9), hover == .record ? Self.color(70, 71, 88) : dark)
+        for (tool, name) in zip(Tool.allCases, [UI.arrow, UI.box, UI.mask, UI.undo]) {
+            let button = tile(303 + 52 * tool.rawValue, 48), active = o.tool == tool
+            if hover == .tool(tool) || active { fill(button, z(8), Self.color(46, 69, 88)) }
+            text(button, name, z(english ? 12 : 14), active ? Self.mint : Self.white, bold: true)
+        }
+        if hover == .cancel { fill(tile(563, 42), z(9), Self.color(52, 68, 84)) }
+
+        frame(Box(x + z(20), y + z(22), z(18), z(13)), pen, Self.ink)
+        Self.ink.setStroke()
+        let lens = NSBezierPath(ovalIn: Box(x + z(26), y + z(25), z(6), z(6)).cgRect)
+        lens.lineWidth = pen
+        lens.stroke()
+        line(at(26, 19), at(32, 19), pen, Self.ink)
+        text(tile(39, 43), UI.snap, main, Self.ink, bold: true)
+        text(tile(80, 44), "Enter", z(12), Self.ink, mono: true)
+        text(tile(138, 46), UI.saveButton, main, Self.white, bold: true)
+        text(tile(184, 40), "⌘S", z(13), Self.dim, mono: true)
+        dot(Box(x + z(253), y + z(21), z(14), z(14)), Self.red)
+        text(tile(270, 56), UI.record, main, Self.white, bold: true)
+        text(tile(325, 21), "R", z(14), Self.dim, mono: true)
+        line(at(578, 22), at(590, 34), pen, Self.dim)
+        line(at(578, 34), at(590, 22), pen, Self.dim)
+    }
+
+    // MARK: Recording bar
+
+    enum BarState: Equatable { case starting, running(ms: Int), paused(ms: Int), saving(ms: Int) }
+    static let barSize = (width: 279, height: 48)
+    static let pauseStart = 122, stopStart = 190
+
+    func recordingBar(_ state: BarState) {
+        let cell = { (x: Int, w: Int) in Box(px(x), 0, px(w), px(Self.barSize.height)) }
+        fill(Box(0, 0, px(Self.barSize.width), px(Self.barSize.height)), px(11), Self.ink)
+        let ms: Int, paused: Bool
+        switch state {
+        case .starting:
+            text(cell(0, 190), UI.starting, px(14), Self.dim)
+            text(cell(Self.stopStart, 82), UI.stop, px(14), Self.red, bold: true)
+            return
+        case .running(let t), .saving(let t): (ms, paused) = (t, false)
+        case .paused(let t): (ms, paused) = (t, true)
+        }
+        let s = ms / 1000
+        dot(Box(px(15), px(19), px(10), px(10)), paused ? Self.dim : Self.red)
+        text(cell(29, 88), String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60), px(16), Self.white, bold: true, mono: true)
+        if case .saving = state { text(cell(119, 155), UI.saving, px(14), Self.dim); return }
+        fill(Box(px(Self.pauseStart), px(6), px(61), px(36)), px(8), Self.color(42, 61, 79))
+        text(cell(Self.pauseStart, 61), paused ? UI.resume : UI.pause, px(13), Self.white, bold: true)
+        fill(Box(px(Self.stopStart), px(6), px(82), px(36)), px(8), Self.red)
+        text(cell(Self.stopStart, 82), UI.stopButton, px(14), Self.ink, bold: true)
+    }
+}

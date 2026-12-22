@@ -1,0 +1,31 @@
+name: Build macOS app
+on:
+  pull_request:
+  push:
+    branches: [main, feature/macos]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test
+        run: mac/build.sh test
+        env:
+          QUICKSHOT_OUTPUT: ${{ runner.temp }}/quickshot-tests
+      - name: Build the app and disk image
+        run: mac/build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: QuickShot-macOS-tests
+          path: ${{ runner.temp }}/quickshot-tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuickShot-macOS
+          path: build/mac/QuickShot-macOS.dmg
+          if-no-files-found: error
