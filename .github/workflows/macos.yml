@@ -2,7 +2,7 @@ name: Build macOS app
 on:
   pull_request:
   push:
-    branches: [main, feature/macos]
+    branches: [main, feature/macos, tmp/mac-diagnostics]
     tags: ['v*']
 permissions:
   contents: read

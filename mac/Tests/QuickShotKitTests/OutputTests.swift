@@ -122,6 +122,7 @@ final class OutputTests: XCTestCase {
             guard case .saved(let skipped, false) = outcome else { XCTFail("\(outcome)"); continue }
             print("\(sound): \(skipped) frames skipped, \(recorder.busyTicks) while the encoder was busy")
 
+            for (i, d) in recorder.diag.enumerated() { print("DIAG \(sound) \(i) late \(Int(d.0 * 1000)) append \(Int(d.1 * 1000)) rest+sleep \(Int(d.2 * 1000))") }
             let asset = AVURLAsset(url: file)
             let duration = try await asset.load(.duration).seconds
             XCTAssertEqual(duration, 3, accuracy: 0.5) // the pause is left out

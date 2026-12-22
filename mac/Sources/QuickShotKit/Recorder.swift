@@ -55,6 +55,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
     private var mixer = Mixer()
     private var audioBacklog: [CMSampleBuffer] = []
     private(set) var busyTicks = 0
+    var diag: [(Double, Double, Double)] = []
 
     public init(_ request: Request) { self.request = request }
 
@@ -210,6 +211,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         var origin = Self.now(), resumedAt = origin
+        var due = origin
         var next = 0, lastWritten = -1, skipped = 0
         lock.withLock { isReady = true; chunks.removeAll() }
 
@@ -230,7 +232,11 @@ public final class Recorder: NSObject, @unchecked Sendable {
             let elapsed = Self.now() - origin
             let frame = max(next, Int(elapsed * Double(Self.fps)))
             skipped += frame - next
-            if try append(frame) { lastWritten = frame } else { skipped += 1; busyTicks += 1 }
+            let t0 = Self.now()
+            let ok = try append(frame)
+            let t1 = Self.now()
+            defer { diag.append((t0 - due, t1 - t0, Self.now() - t1)) }
+            if ok { lastWritten = frame } else { skipped += 1; busyTicks += 1 }
             next = frame + 1
             collect(origin: origin, from: resumedAt, to: .infinity)
             try writeSound(until: Int((elapsed - Self.audioDelay) * Double(Mixer.rate)))
@@ -239,6 +245,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
             let delay = origin + Double(next) / Double(Self.fps) - Self.now()
             // The default tolerance is large enough to miss frames.
+            due = origin + Double(next) / Double(Self.fps)
             if delay > 0 { try await Task.sleep(for: .seconds(delay), tolerance: .zero) }
         }
         // Let the last sound arrive, then trim it to the length of the video.
