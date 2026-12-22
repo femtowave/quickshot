@@ -295,7 +295,7 @@ _ = wait(8) { overlayVisible(pid) }
 pause(0.5)
 drag((200, 150), (600, 400))
 key(15) // R
-let drawn = pattern.changes
+let pressed = Date(), drawn = pattern.changes
 pause(12) // long enough for two fragments
 screenshot("6-recording")
 let assertions = Process(), text = Pipe()
@@ -306,11 +306,13 @@ let changed = pattern.changes - drawn // screenshots and commands hold up the dr
 try assertions.run()
 let held = String(decoding: text.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").filter { $0.contains("pid \(pid)(") }
 check(held.contains { $0.contains("PreventUserIdleDisplaySleep") }, "Recording keeps the Mac awake")
+let elapsed = Date().timeIntervalSince(pressed)
 key(1, .maskAlternate)
 check(wait(10) { files(.moviesDirectory, "mp4").count == clips + 1 && files(.moviesDirectory, "mp4").allSatisfy { !$0.path.hasSuffix(".part.mp4") } }, "R records and Option + S saves an MP4")
 if let clip = files(.moviesDirectory, "mp4").max(by: { $0.path < $1.path }) {
     let asset = AVURLAsset(url: clip), seconds = asset.duration.seconds
-    check(seconds > 11 && seconds < 14.5, "The clip lasts \(seconds) seconds")
+    // A slow test machine can need seconds to start the capture. OutputTests checks the exact length.
+    check(seconds > elapsed - 3 && seconds < elapsed + 1, "The clip lasts \(seconds) seconds, \(elapsed) after pressing R")
     let track = asset.tracks(withMediaType: .video)[0]
     let even = { (n: Int) in (n + 1) & ~1 }
     check(track.naturalSize == CGSize(width: even(width), height: even(height)), "The clip is \(track.naturalSize)")
