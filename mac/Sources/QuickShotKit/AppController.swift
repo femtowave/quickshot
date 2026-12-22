@@ -68,10 +68,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
     private func updateIcon() {
         let recording = mode == .recording || mode == .finishing
-        let image = NSImage(systemSymbolName: recording ? "record.circle.fill" : "camera.viewfinder", accessibilityDescription: "QuickShot")
-        image?.isTemplate = true
+        var image = NSImage(systemSymbolName: recording ? "record.circle.fill" : "camera.viewfinder", accessibilityDescription: "QuickShot")
+        // The menu bar ignores contentTintColor for template images.
+        if recording { image = image?.withSymbolConfiguration(.init(paletteColors: [.white, .systemRed])) }
+        image?.isTemplate = !recording
         statusItem?.button?.image = image
-        statusItem?.button?.contentTintColor = recording ? .systemRed : nil
         statusItem?.button?.toolTip = "QuickShot   \(keyName)"
     }
     @objc private func screensChanged() {
@@ -79,7 +80,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         let now = NSScreen.screens.map(\.frame)
         guard now != screens else { return }
         screens = now
-        if mode == .selecting { dismiss() } else if mode == .recording { stop() }
+        if mode == .selecting { dismiss() } else if mode == .recording { NSLog("The displays changed"); stop() }
     }
     @objc private func housekeeping() {
         if let pending, NSPasteboard.general.changeCount != pending.change { self.pending = nil }
@@ -96,6 +97,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     private func warn(_ message: String, _ note: String = "", settings: String? = nil) {
         toast.close()
+        // A modal alert drops to a level below the overlay, whatever level it is given.
+        if mode == .selecting { session?.hide() }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message
@@ -285,7 +288,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
         switch outcome {
         case .canceled: toast.show(UI.canceled, UI.noFrames)
-        case .saved(_, interrupted: true): toast.show(UI.interrupted, (CaptureFiles.isAlmostFull(file) ? UI.diskLow + "\n" : "") + file.path)
+        case .saved(_, let reason?): toast.show(UI.interrupted, "\(reason)\n\(file.path)")
         case .saved(let skipped, _) where skipped > 0: toast.show(UI.lostFrames, "\(UI.skipped)\(skipped)\n\(file.path)")
         case .saved: toast.show(UI.videoSaved, file.path)
         case .failed(let reason, let partial):

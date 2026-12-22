@@ -23,7 +23,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
         }
     }
     public enum Outcome: Sendable {
-        case saved(skipped: Int, interrupted: Bool)
+        /// `stopped` says why, when the user did not end the recording.
+        case saved(skipped: Int, stopped: String?)
         case canceled
         case failed(String, partial: URL?)
     }
@@ -42,7 +43,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
     // Guarded by `lock`.
     private var latest: CVPixelBuffer?
     private var chunks: [Chunk] = []
-    private var stopRequested = false, pauseRequested = false, isReady = false, interrupted = false
+    private var stopRequested = false, pauseRequested = false, isReady = false, problem: String?
     private var elapsedMs = 0, audioProblem: String?
     private var stream: SCStream?
     private var microphone: AVCaptureSession?
@@ -71,7 +72,10 @@ public final class Recorder: NSObject, @unchecked Sendable {
         set { lock.withLock { pauseRequested = newValue } }
     }
     public func stop() { lock.withLock { stopRequested = true } }
-    private func interrupt() { lock.withLock { interrupted = true; stopRequested = true } }
+    private func interrupt(_ reason: String) {
+        NSLog("Recording interrupted: %@", reason)
+        lock.withLock { problem = problem ?? reason; stopRequested = true }
+    }
     private var stopping: Bool { lock.withLock { stopRequested } }
 
     // MARK: Recording
@@ -95,22 +99,29 @@ public final class Recorder: NSObject, @unchecked Sendable {
             guard let skipped = try await runLoop() else { throw CancellationError() }
             try await finishWriter()
             try FileManager.default.moveItem(at: part, to: request.file)
-            return .saved(skipped: skipped, interrupted: lock.withLock { interrupted })
+            return .saved(skipped: skipped, stopped: lock.withLock { problem })
         } catch {
             guard wroteFrames else {
                 if writer?.status == .writing { writer?.cancelWriting() }
                 try? FileManager.default.removeItem(at: part)
-                if error is CancellationError, !lock.withLock({ interrupted }) { return .canceled }
-                let reason = error is CancellationError ? "The capture service stopped" : (error as? CaptureError)?.message ?? error.localizedDescription
-                return .failed(reason, partial: nil)
+                if error is CancellationError {
+                    return lock.withLock { problem }.map { Outcome.failed($0, partial: nil) } ?? .canceled
+                }
+                return .failed(Self.describe(error), partial: nil)
             }
             // Finish what was recorded before the problem.
+            NSLog("Recording failed: %@", Self.describe(error))
             if writer?.status == .writing, !finishTried { try? await finishWriter() }
             if writer?.status == .completed, (try? FileManager.default.moveItem(at: part, to: request.file)) != nil {
-                return .saved(skipped: 0, interrupted: true)
+                return .saved(skipped: 0, stopped: Self.describe(error))
             }
-            return .failed((error as? CaptureError)?.message ?? error.localizedDescription, partial: part)
+            return .failed(Self.describe(error), partial: part)
         }
+    }
+    private static func describe(_ error: Error) -> String {
+        if let error = error as? CaptureError { return error.message }
+        let error = error as NSError
+        return "\(error.localizedDescription) (\(error.domain) \(error.code))"
     }
 
     /// System media calls can hang. Give up after a while, or at once when the user presses Stop.
@@ -244,7 +255,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
         // Without this, losing the microphone would silently record the rest without it.
         observers = [(AVCaptureSession.runtimeErrorNotification, session as AnyObject),
                      (AVCaptureDevice.wasDisconnectedNotification, device as AnyObject)].map { name, object in
-            NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] _ in self?.interrupt() }
+            NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] _ in self?.interrupt(UI.microphoneLost) }
         }
     }
 
@@ -337,7 +348,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 if frame - lastWritten > Self.fps * 10 { throw CaptureError(message: "The video encoder stopped responding") }
                 if frame / Self.fps != checkedSecond {
                     checkedSecond = frame / Self.fps
-                    if CaptureFiles.isAlmostFull(request.file) { interrupt() }
+                    if CaptureFiles.isAlmostFull(request.file) { interrupt(UI.diskLow) }
                 }
             }
             Self.wait(until: origin + Double(next) / Double(Self.fps))
@@ -486,7 +497,7 @@ extension Recorder: SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSa
     }
     /// macOS can end capture itself, for example from its own menu bar control.
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        interrupt()
+        interrupt(Self.describe(error))
     }
     public func captureOutput(_ output: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let clock = lock.withLock { microphone }?.synchronizationClock

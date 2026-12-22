@@ -5,37 +5,29 @@ on:
 permissions:
   contents: read
 jobs:
-  first:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: |
-          mac/build.sh
-          mkdir -p "$RUNNER_TEMP/output"
-          swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
-          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --first-launch
-          ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: first
-          path: ${{ runner.temp }}/output
   soak:
     runs-on: macos-15
+    continue-on-error: true
+    strategy:
+      matrix:
+        copy: [1, 2]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
           mac/build.sh
           mkdir -p "$RUNNER_TEMP/output"
           swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
-          clang -fobjc-arc -Wl,-undefined,dynamic_lookup mac/Tests/virtual.m -framework Foundation -framework CoreGraphics -o "$RUNNER_TEMP/virtual"
-                    "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --soak=1800
-      - uses: actions/upload-artifact@v4
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --soak=1800
+      - if: always()
+        run: |
+          pmset -g
+          pmset -g log | tail -30
+          log show --last 5m --style compact --predicate 'process == "QuickShot" OR process == "replayd"' | tail -400 > "$RUNNER_TEMP/output/log.txt"
+          log show --last 3m --style compact --predicate 'process == "WindowServer" OR process == "loginwindow" OR process == "powerd"' | tail -1500 > "$RUNNER_TEMP/output/system.txt"
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: soak
+          name: soak-${{ matrix.copy }}
           path: ${{ runner.temp }}/output

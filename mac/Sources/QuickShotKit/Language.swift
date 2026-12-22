@@ -144,6 +144,7 @@ public enum UI {
              "錄影提前中止，已儲存先前的內容",
              "录屏提前中止，已保存之前的内容")
     }
+    public static var microphoneLost: String { pick("The microphone was disconnected.", "麥克風已中斷連線。", "麦克风已断开连接。") }
     public static var diskLow: String {
         pick("Less than 300 MB of disk space is left.", "磁碟剩餘空間不到 300 MB。", "磁盘剩余空间不足 300 MB。")
     }

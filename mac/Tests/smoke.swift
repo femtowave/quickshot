@@ -52,6 +52,14 @@ func overlayVisible(_ pid: pid_t) -> Bool {
         return r.width >= screen.width && r.height >= screen.height
     }
 }
+func messageVisible(_ pid: pid_t) -> Bool {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return !overlayVisible(pid) && list.contains {
+        guard ($0[kCGWindowOwnerPID as String] as? pid_t) == pid, let b = $0[kCGWindowBounds as String] as? NSDictionary,
+              let r = CGRect(dictionaryRepresentation: b) else { return false }
+        return r.width > 200 && r.height > 100
+    }
+}
 func wait(_ seconds: Double, for condition: () -> Bool) -> Bool {
     let end = Date(timeIntervalSinceNow: seconds)
     while !condition() { if Date() > end { return false }; pause(0.1) }
@@ -83,7 +91,7 @@ let expected = ["red", "green", "blue", "yellow"]
 
 /// Four colours around the centre of the test selection, and a square that blinks 10 times a second.
 final class Pattern: NSView {
-    var on = false
+    var on = false, shown = false, changes = 0
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         let w = bounds.width / 2, h = bounds.height / 2
@@ -91,6 +99,7 @@ final class Pattern: NSView {
             (0, 0, NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)), (w, 0, NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)),
             (0, h, NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)), (w, h, NSColor(srgbRed: 1, green: 1, blue: 0, alpha: 1))]
         for (x, y, color) in colors { color.setFill(); CGRect(x: x, y: y, width: w, height: h).fill() }
+        if on != shown { shown = on; changes += 1 }
         (on ? NSColor.white : .black).setFill()
         CGRect(x: w - 30, y: h - 30, width: 60, height: 60).fill()
     }
@@ -177,6 +186,12 @@ if let disk {
     pause(2)
     screenshot("disk-2-refused")
     check(files(.moviesDirectory, "mp4").count == known + 1, "No recording starts on a full disk")
+    check(messageVisible(pid), "The message is not hidden by the selection")
+    key(36) // Return
+    check(wait(3) { overlayVisible(pid) }, "The selection comes back after the message")
+    pause(0.5)
+    key(15)
+    check(wait(3) { messageVisible(pid) }, "R works again after the message")
     // An open message must not hold up quitting.
     NSRunningApplication(processIdentifier: pid)?.terminate()
     check(wait(10) { !quickShot.isRunning }, "QuickShot quits with a message open")
@@ -208,7 +223,14 @@ if let soak = CommandLine.arguments.first(where: { $0.hasPrefix("--soak=") }).fl
     key(15)
     pause(min(60, soak / 4))
     let first = memory(), begun = Date()
-    while Date().timeIntervalSince(begun) < soak { pause(30); print("memory \(memory()) MB") }
+    while Date().timeIntervalSince(begun) < soak {
+        pause(10)
+        if newest()?.path.hasSuffix(".part.mp4") != true {
+            screenshot("soak-stopped")
+            check(false, "The recording ended by itself after \(Int(Date().timeIntervalSince(begun))) seconds")
+            finishExtra()
+        }
+    }
     let last = memory()
     check(last - first < 30, "Memory went from \(first) to \(last) MB")
     key(1, .maskAlternate)
@@ -273,12 +295,14 @@ _ = wait(8) { overlayVisible(pid) }
 pause(0.5)
 drag((200, 150), (600, 400))
 key(15) // R
+let drawn = pattern.changes
 pause(12) // long enough for two fragments
 screenshot("6-recording")
 let assertions = Process(), text = Pipe()
 assertions.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
 assertions.arguments = ["-g", "assertions"]
 assertions.standardOutput = text
+let changed = pattern.changes - drawn // screenshots and commands hold up the drawing
 try assertions.run()
 let held = String(decoding: text.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").filter { $0.contains("pid \(pid)(") }
 check(held.contains { $0.contains("PreventUserIdleDisplaySleep") }, "Recording keeps the Mac awake")
@@ -309,7 +333,7 @@ if let clip = files(.moviesDirectory, "mp4").max(by: { $0.path < $1.path }) {
         frames += 1
     }
     check(Double(frames) >= seconds * 30 * 0.9, "\(frames) frames in \(seconds) seconds")
-    check(Double(flips) >= seconds * 10 * 0.6, "The picture changed \(flips) times")
+    check(changed > 30 && Double(flips) >= Double(changed) * 0.8, "The picture changed \(flips) times, drawn \(changed) times")
     try? FileManager.default.copyItem(atPath: clip.path, toPath: "\(output)/smoke.mp4")
 }
 pause(0.5)

@@ -51,8 +51,10 @@ final class SelectionSession {
         current.panel.makeFirstResponder(current.view)
         updateCursor()
     }
+    func hide() { for display in displays { display.panel.orderOut(nil) } }
     func close() {
-        for display in displays { display.view.session = nil; display.panel.orderOut(nil) }
+        for display in displays { display.view.session = nil }
+        hide()
         NSCursor.arrow.set()
     }
     private func refresh() { for display in displays { display.view.needsDisplay = true } }
