@@ -31,7 +31,7 @@ final class Job: @unchecked Sendable {
     }
     func run() {
         let start = CACurrentMediaTime()
-        var n = 0, state = UInt32(name.hashValue & 0xffff) | 1
+        var n = 0, state = UInt32.random(in: 1...60000)
         while CACurrentMediaTime() - start < minutes * 60 {
             guard writer.status == .writing else {
                 let e = writer.error! as NSError
@@ -42,7 +42,7 @@ final class Job: @unchecked Sendable {
             guard input.isReadyForMoreMediaData else { usleep(1000); continue }
             autoreleasepool { _ = adaptor.append(pictures[(n / 3) % 2], withPresentationTime: CMTime(value: CMTimeValue(n * 20), timescale: 600)) }
             state = state &* 1664525 &+ 1013904223
-            n += skips && (state >> 16) % 100 == 0 ? 3 : 1
+            n += skips && (state >> 16) % 40 == 0 ? Int.random(in: 2...6) : 1
         }
         let done = DispatchSemaphore(value: 0)
         input.markAsFinished(); writer.finishWriting { done.signal() }; done.wait()
@@ -51,9 +51,9 @@ final class Job: @unchecked Sendable {
     var skips: Bool { name.contains("skips") }
 }
 let group = DispatchGroup()
-for i in paced ? ["1"] : ["1", "2-skips"] {
-    for (name, f, r) in [("fragments+reorder", true, true), ("fragments", true, false), ("reorder", false, true)] {
-        let job = Job("\(name)-\(i)", fragments: f, reorder: r)
+for (name, r, copies) in [("fragments+reorder", true, 2), ("fragments", false, 4)] {
+    for i in 1...copies {
+        let job = Job("\(name)-skips-\(i)", fragments: true, reorder: r)
         group.enter()
         Thread { job.run(); group.leave() }.start()
     }

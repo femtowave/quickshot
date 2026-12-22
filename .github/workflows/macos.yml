@@ -11,12 +11,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
-        mode: [fast, paced]
+        os: [macos-15-intel]
+        mode: [fast, fast2]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
           swiftc -O -suppress-warnings stress.swift -o "$RUNNER_TEMP/stress"
-          "$RUNNER_TEMP/stress" 10 "$RUNNER_TEMP" ${{ matrix.mode }}
+          "$RUNNER_TEMP/stress" 9 "$RUNNER_TEMP" ${{ matrix.mode }}
