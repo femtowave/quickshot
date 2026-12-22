@@ -40,8 +40,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/output"
           swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
           "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output"
-          mkdir -p "$RUNNER_TEMP/output/retina"
-          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output/retina" --hidpi
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --crash
+      - name: Repeat on virtual Retina displays
+        run: |
+          clang -fobjc-arc -Wl,-undefined,dynamic_lookup mac/Tests/virtual.m -framework Foundation -framework CoreGraphics -o "$RUNNER_TEMP/virtual"
+          for size in "1440 900" "2560 1440"; do
+            out="$RUNNER_TEMP/output/retina-${size% *}"
+            mkdir -p "$out"
+            "$RUNNER_TEMP/virtual" $size & display=$!
+            sleep 8
+            "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$out"
+            "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$out" --full
+            kill $display
+            sleep 3
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

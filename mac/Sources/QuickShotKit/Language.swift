@@ -93,11 +93,7 @@ public enum UI {
              "標記和遮蓋只適用於截圖。為避免錄出原始畫面，請先復原全部標記再錄影。",
              "标注和遮盖仅适用于截图。请在录屏前撤销所有标注，视频会显示原始画面。")
     }
-    public static var areaLimit: String {
-        pick("Resize the recording area. Each side must be 32 to 4096 pixels, with at most 4096 × 2160 pixels in total.",
-             "錄影範圍最小 32 × 32，單邊上限 4096 像素，總像素上限 4096 × 2160。請調整範圍。",
-             "请调整录屏区域。每边须为 32 至 4096 像素，总像素数不能超过 4096 × 2160。")
-    }
+    public static var areaLimit: String { pick("The recording area is too small. Each side must be at least 32 pixels.", "錄影範圍太小，每邊至少要 32 像素。", "录屏区域太小，每边至少需要 32 像素。") }
     public static var pauseBusy: String { pick("⌥P is already in use", "⌥P 已被占用", "⌥P 已被占用") }
     public static var pauseHint: String { pick("Pause from the recording bar or menu bar.", "請用控制列或選單列暫停。", "请使用控制栏或菜单栏暂停。") }
     public static var initFailed: String {
@@ -131,7 +127,7 @@ public enum UI {
     public static var helpTitle: String { pick("Free • Runs locally", "免費 • 本機處理", "免费 • 本地处理") }
     public static var helpText: String {
         pick("  Select an area / stop recording\nEnter / ⌘C  Copy only. Paste with ⌘V.\n⌘S / Shift + Enter  Save PNG only\nR  Record MP4 (choose audio in the menu bar)\n⌘Z  Undo the last mark\n⌥P  Pause / resume\nEsc or right-click  Cancel selection\n\nDrag an edge to resize. Use arrow keys to move the selection. ⌘A selects the screen under the pointer.\n\nTo save after copying, use Save last screenshot in the menu bar before replacing the clipboard.",
-             "  框選範圍 / 停止錄影\nEnter / ⌘C  只複製，用 ⌘V 貼上\n⌘S / Shift + Enter  只儲存 PNG\nR  錄製 MP4（選單列可選錄音）\n⌘Z  復原標記\n⌥P  暫停 / 繼續\nEsc 或右鍵  取消框選\n\n拖動邊框調整大小，方向鍵微調位置。⌘A 選取游標所在螢幕。\n\n複製後想存檔，請在剪貼簿內容被取代前，從選單列選「儲存上一張截圖」。",
+             "  框選範圍 / 停止錄影\nEnter / ⌘C  只複製，用 ⌘V 貼上\n⌘S / Shift + Enter  只儲存 PNG\nR  錄製 MP4（選單列可選錄音）\n⌘Z  復原標記\n⌥P  暫停 / 繼續\nEsc 或右鍵  取消框選\n\n拖曳邊框調整大小，方向鍵微調位置。⌘A 選取游標所在螢幕。\n\n複製後想存檔，請在剪貼簿內容被取代前，從選單列選「儲存上一張截圖」。",
              "  框选区域 / 停止录屏\nEnter / ⌘C  仅复制，用 ⌘V 粘贴\n⌘S / Shift + Enter  仅保存 PNG\nR  录制 MP4（在菜单栏选择录音来源）\n⌘Z  撤销标注\n⌥P  暂停 / 继续\nEsc 或右键  取消框选\n\n拖动边框调整大小，使用方向键微调位置。⌘A 选择鼠标指针所在的屏幕。\n\n复制后想保存，请在剪贴板内容被替换前，从菜单栏选择“保存上一张截图”。")
     }
     public static var restored: String { pick("QuickShot shortcut restored", "QuickShot 快捷鍵已恢復", "QuickShot 快捷键已恢复") }
@@ -144,9 +140,9 @@ public enum UI {
     }
     public static var partial: String { pick("The partial recording was kept. It may not play.", "已保留部分檔案，可能無法播放。", "已保留部分文件，可能无法播放。") }
     public static var interrupted: String {
-        pick("The recording was interrupted. Saved up to that point",
-             "錄影被系統或裝置中斷，已儲存先前的內容",
-             "录屏被系统或设备中断，已保存之前的内容")
+        pick("The recording stopped early. Saved up to that point",
+             "錄影提前中止，已儲存先前的內容",
+             "录屏提前中止，已保存之前的内容")
     }
     public static var lostFrames: String { pick("Recording saved with skipped frames", "錄影已儲存，部分畫面未擷取", "录屏已保存，部分画面未捕获") }
     public static var videoSaved: String { pick("Recording saved", "錄影已儲存", "录屏已保存") }

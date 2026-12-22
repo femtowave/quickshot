@@ -49,7 +49,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         if binding != nil && binding != preferred { toast.show(UI.fallback, UI.fallbackHint + keyName) }
         else if binding == nil { toast.show(UI.ready, UI.keyNone) }
-        else { toast.show(UI.ready, keyName + UI.readyHint) }
+        else if !openedAtLogin { toast.show(UI.ready, keyName + UI.readyHint) }
+    }
+    private var openedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == AEEventID(kAEOpenApplication) else { return false }
+        return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
     }
     /// Opening the app again starts a capture, as on Windows.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -121,6 +125,12 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
     private func begin() {
         guard mode == .ready else { return }
+        // The overlay would cover an open dialog and get no input itself.
+        if let dialog = NSApp.modalWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            dialog.makeKeyAndOrderFront(nil)
+            return
+        }
         guard CGPreflightScreenCaptureAccess() else {
             // The first request shows the system's own dialog.
             let asked = Preferences.askedForScreen
@@ -264,6 +274,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         recorder = nil
         hotKeys.unregister(HotKeys.pause)
         mode = .ready
+        if quitWhenDone {
+            // Never hold up logging out with a dialog.
+            NSApp.reply(toApplicationShouldTerminate: true)
+            return
+        }
         switch outcome {
         case .canceled: toast.show(UI.canceled, UI.noFrames)
         case .saved(_, interrupted: true): toast.show(UI.interrupted, file.path)
@@ -272,7 +287,6 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         case .failed(let reason, let partial):
             warn(UI.failed, reason + (partial.map { "\n\n\(UI.partial)\n\($0.path)" } ?? ""))
         }
-        if quitWhenDone { NSApp.reply(toApplicationShouldTerminate: true) }
     }
     private func askForMicrophone() {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {

@@ -143,8 +143,16 @@ public struct Toolbar {
 
 public enum RecordingArea {
     public static func allowed(_ r: Box) -> Bool {
-        let w = (r.width + 1) & ~1, h = (r.height + 1) & ~1
-        return min(r.width, r.height) >= 32 && max(r.width, r.height) <= 4096 && w * h <= 4096 * 2160
+        let size = outputSize(r)
+        return min(r.width, r.height, size.width, size.height) >= 32
+    }
+
+    /// At most 4096 pixels on a side and 4096 × 2160 in total, with even sides.
+    public static func outputSize(_ r: Box) -> (width: Int, height: Int) {
+        let w = Double(r.width), h = Double(r.height)
+        let zoom = min(1, 4096 / w, 4096 / h, (4096 * 2160 / (w * h)).squareRoot())
+        if zoom == 1 { return ((r.width + 1) & ~1, (r.height + 1) & ~1) }
+        return (Int(w * zoom) & ~1, Int(h * zoom) & ~1)
     }
 
     /// H.264 needs even sides. Grow by one pixel inside the screen when possible.
