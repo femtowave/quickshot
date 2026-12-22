@@ -18,8 +18,9 @@ function Setup($file){
 }
 Setup $old; Setup $new
 $same=(Get-FileHash $app).Hash -eq (Get-FileHash $exe).Hash
-$count=@(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall,HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall|Get-ItemProperty|Where-Object DisplayName -eq QuickShot)
-$count|ForEach-Object{Write-Output "registered $($_.DisplayVersion)"}
+$msi=New-Object -ComObject WindowsInstaller.Installer
+$count=@($msi.RelatedProducts('{280EB1AA-86F9-47CC-BED3-E2E7E10837EF}'))
+$count|ForEach-Object{Write-Output "registered $($msi.ProductInfo($_,'VersionString'))"}
 $r=if($same){"PASS"}else{"FAIL"}; Write-Output "$r The upgrade over 2.0.0 installs the new program"
 $r2=if($count.Count -eq 1){"PASS"}else{"FAIL"}; Write-Output "$r2 One QuickShot is registered"
 if(-not $same -or $count.Count -ne 1){exit 1}
