@@ -123,10 +123,10 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 catch { if once.claim() { done.resume(throwing: error) } }
             }
             Task {
-                let end = ContinuousClock.now + .seconds(seconds)
+                let end = SuspendingClock.now + .seconds(seconds) // does not count sleep
                 while !once.claimed {
                     let stop = stoppable && stopping
-                    if (stop || ContinuousClock.now > end), once.claim() {
+                    if (stop || SuspendingClock.now > end), once.claim() {
                         lock.withLock { abandoned = true }
                         done.resume(throwing: stop ? CancellationError() : CaptureError(message: problem))
                     }
