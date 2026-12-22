@@ -121,7 +121,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
     private static func describe(_ error: Error) -> String {
         if let error = error as? CaptureError { return error.message }
         let error = error as NSError
-        return "\(error.localizedDescription) (\(error.domain) \(error.code))"
+        let cause = (error.userInfo[NSUnderlyingErrorKey] as? NSError).map { ", \($0.code)" } ?? ""
+        return "\(error.localizedDescription) (\(error.domain) \(error.code)\(cause))"
     }
 
     /// System media calls can hang. Give up after a while, or at once when the user presses Stop.
@@ -170,6 +171,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 AVVideoAverageBitRateKey: min(max(w * h * 5, 1_000_000), 32_000_000),
                 AVVideoExpectedSourceFrameRateKey: Self.fps,
                 AVVideoMaxKeyFrameIntervalKey: Self.fps * 2,
+                // With reordered frames, a skipped frame can make a later fragment fail (-16341) and end the recording.
+                AVVideoAllowFrameReorderingKey: false,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             ] as [String: Any],
         ])

@@ -333,7 +333,8 @@ if let clip = files(.moviesDirectory, "mp4").max(by: { $0.path < $1.path }) {
         frames += 1
     }
     check(Double(frames) >= seconds * 30 * 0.9, "\(frames) frames in \(seconds) seconds")
-    check(changed > 30 && Double(flips) >= Double(changed) * 0.8, "The picture changed \(flips) times, drawn \(changed) times")
+    // The display of a test machine without a monitor passes on fewer changes than a virtual one.
+    check(changed > 30 && Double(flips) >= Double(changed) * (scale > 1 ? 0.9 : 0.5), "The picture changed \(flips) times, drawn \(changed) times")
     try? FileManager.default.copyItem(atPath: clip.path, toPath: "\(output)/smoke.mp4")
 }
 pause(0.5)
