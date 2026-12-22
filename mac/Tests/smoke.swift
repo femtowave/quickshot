@@ -225,7 +225,7 @@ if let soak = CommandLine.arguments.first(where: { $0.hasPrefix("--soak=") }).fl
     let first = memory(), begun = Date()
     while Date().timeIntervalSince(begun) < soak {
         pause(10)
-        if newest()?.path.hasSuffix(".part.mp4") != true {
+        if newest()?.path.hasSuffix(".part.mp4") != true || messageVisible(pid) {
             screenshot("soak-stopped")
             check(false, "The recording ended by itself after \(Int(Date().timeIntervalSince(begun))) seconds")
             finishExtra()

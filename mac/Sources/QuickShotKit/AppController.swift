@@ -80,7 +80,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         let now = NSScreen.screens.map(\.frame)
         guard now != screens else { return }
         screens = now
-        if mode == .selecting { dismiss() } else if mode == .recording { NSLog("The displays changed"); stop() }
+        if mode == .selecting { dismiss() } else if mode == .recording { recorder?.interrupt(UI.displaysChanged); stop() }
     }
     @objc private func housekeeping() {
         if let pending, NSPasteboard.general.changeCount != pending.change { self.pending = nil }
@@ -112,7 +112,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         if let settings, answer == .alertFirstButtonReturn,
            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(settings)") {
             NSWorkspace.shared.open(url)
-        } else if mode == .selecting {
+        } else if mode == .selecting, NSApp.modalWindow == nil {
             session?.show()
         }
     }
