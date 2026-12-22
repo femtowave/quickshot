@@ -1,11 +1,14 @@
 // Drives the built app with real keyboard and mouse events:
 //   swiftc mac/Tests/smoke.swift -o smoke && ./smoke path/to/QuickShot.app output-folder
-// Options: --hidpi switches the main display to a Retina mode first.
+// Options:
 //          --first-launch opens the app without its permissions and only takes pictures.
+//          --full records the whole screen, --crash kills the app while it records,
+//          --soak=N records N seconds and watches the memory.
 // The terminal needs the Accessibility and Screen Recording permissions.
 import AppKit
 import AVFoundation
 
+setvbuf(stdout, nil, _IOLBF, 0)
 let app = URL(fileURLWithPath: CommandLine.arguments[1]), output = CommandLine.arguments[2]
 var failures = 0
 
@@ -92,14 +95,6 @@ final class Pattern: NSView {
 }
 
 let main = CGMainDisplayID()
-if CommandLine.arguments.contains("--hidpi") {
-    let all = CGDisplayCopyAllDisplayModes(main, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
-    guard let mode = all.filter({ $0.pixelWidth == 2 * $0.width && $0.width >= 960 && $0.height >= 540 }).min(by: { $0.width < $1.width }) else {
-        print("SKIP no Retina mode on this display"); exit(0)
-    }
-    check(CGDisplaySetDisplayMode(main, mode, nil) == .success, "Retina mode \(mode.width) × \(mode.height)")
-    pause(3)
-}
 NSApplication.shared.setActivationPolicy(.accessory)
 NSApp.finishLaunching()
 
@@ -134,6 +129,75 @@ let pid = quickShot.processIdentifier
 pause(3)
 screenshot("1-ready")
 let scale = Double(CGDisplayCopyDisplayMode(CGMainDisplayID())!.pixelWidth) / Double(CGDisplayBounds(CGMainDisplayID()).width)
+
+func start() {
+    key(1, .maskAlternate)
+    _ = wait(8) { overlayVisible(pid) }
+    pause(0.5)
+}
+func newest() -> URL? { files(.moviesDirectory, "mp4").max { $0.path < $1.path } }
+func finishExtra() -> Never { quickShot.terminate(); exit(failures == 0 ? 0 : 1) }
+let known = files(.moviesDirectory, "mp4").count
+
+if CommandLine.arguments.contains("--full") {
+    start()
+    key(0, .maskCommand) // Command + A
+    pause(0.5)
+    screenshot("full-selected")
+    key(15)
+    pause(5)
+    key(1, .maskAlternate)
+    check(wait(15) { files(.moviesDirectory, "mp4").count == known + 1 && newest()?.path.hasSuffix(".part.mp4") == false }, "The whole screen is recorded")
+    if let clip = newest(), let track = AVURLAsset(url: clip).tracks(withMediaType: .video).first {
+        let mode = CGDisplayCopyDisplayMode(main)!, size = track.naturalSize
+        print("\(mode.pixelWidth) × \(mode.pixelHeight) screen, \(size) clip")
+        check(size.width <= 4096 && size.height <= 4096 && size.width * size.height <= 4096 * 2160
+              && abs(size.width / size.height - Double(mode.pixelWidth) / Double(mode.pixelHeight)) < 0.01, "The clip fits the encoder")
+        check(AVURLAsset(url: clip).duration.seconds > 3, "The clip lasts \(AVURLAsset(url: clip).duration.seconds) seconds")
+    }
+    finishExtra()
+}
+if CommandLine.arguments.contains("--crash") {
+    start()
+    drag((200, 150), (600, 400))
+    key(15)
+    pause(14)
+    kill(pid, SIGKILL)
+    pause(1)
+    let left = newest(), seconds = left.map { AVURLAsset(url: $0).duration.seconds } ?? 0
+    check(left?.path.hasSuffix(".part.mp4") == true && seconds > 7, "After a crash \(seconds) of 14 seconds still play")
+    let frame = left.flatMap { try? AVAssetImageGenerator(asset: AVURLAsset(url: $0)).copyCGImage(at: CMTime(seconds: 4, preferredTimescale: 600), actualTime: nil) }
+    check(frame.map(quadrants) == expected, "The partial recording has the right picture")
+    if let left { try? FileManager.default.removeItem(at: left) }
+    exit(failures == 0 ? 0 : 1)
+}
+if let soak = CommandLine.arguments.first(where: { $0.hasPrefix("--soak=") }).flatMap({ Double($0.dropFirst(7)) }) {
+    func memory() -> Int {
+        var info = rusage_info_v4()
+        withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { _ = proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) } }
+        return Int(info.ri_phys_footprint) / 1_048_576
+    }
+    start()
+    drag((200, 150), (600, 400))
+    key(15)
+    pause(min(60, soak / 4))
+    let first = memory(), begun = Date()
+    while Date().timeIntervalSince(begun) < soak { pause(30); print("memory \(memory()) MB") }
+    let last = memory()
+    check(last - first < 30, "Memory went from \(first) to \(last) MB")
+    key(1, .maskAlternate)
+    check(wait(20) { newest()?.path.hasSuffix(".part.mp4") == false && files(.moviesDirectory, "mp4").count == known + 1 }, "The long recording is saved")
+    if let clip = newest() {
+        let asset = AVURLAsset(url: clip), reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: asset.tracks(withMediaType: .video)[0], outputSettings: nil)
+        reader.add(output)
+        reader.startReading()
+        var frames = 0
+        while let buffer = output.copyNextSampleBuffer() { frames += CMSampleBufferGetNumSamples(buffer) }
+        check(Double(frames) > asset.duration.seconds * 30 * 0.98, "\(frames) frames in \(asset.duration.seconds) seconds")
+    }
+    finishExtra()
+}
 
 key(1, .maskAlternate) // Option + S
 check(wait(8) { overlayVisible(pid) }, "Option + S opens the selection")
@@ -183,7 +247,7 @@ _ = wait(8) { overlayVisible(pid) }
 pause(0.5)
 drag((200, 150), (600, 400))
 key(15) // R
-pause(4)
+pause(12) // long enough for two fragments
 screenshot("6-recording")
 let assertions = Process(), text = Pipe()
 assertions.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
@@ -196,7 +260,7 @@ key(1, .maskAlternate)
 check(wait(10) { files(.moviesDirectory, "mp4").count == clips + 1 && files(.moviesDirectory, "mp4").allSatisfy { !$0.path.hasSuffix(".part.mp4") } }, "R records and Option + S saves an MP4")
 if let clip = files(.moviesDirectory, "mp4").max(by: { $0.path < $1.path }) {
     let asset = AVURLAsset(url: clip), seconds = asset.duration.seconds
-    check(seconds > 2, "The clip lasts \(seconds) seconds")
+    check(seconds > 11 && seconds < 14.5, "The clip lasts \(seconds) seconds")
     let track = asset.tracks(withMediaType: .video)[0]
     let even = { (n: Int) in (n + 1) & ~1 }
     check(track.naturalSize == CGSize(width: even(width), height: even(height)), "The clip is \(track.naturalSize)")

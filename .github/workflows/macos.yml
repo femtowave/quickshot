@@ -22,7 +22,7 @@ jobs:
         with:
           name: first
           path: ${{ runner.temp }}/output
-  retina:
+  soak:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -33,10 +33,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/output"
           swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
           clang -fobjc-arc -Wl,-undefined,dynamic_lookup mac/Tests/virtual.m -framework Foundation -framework CoreGraphics -o "$RUNNER_TEMP/virtual"
-          "$RUNNER_TEMP/virtual" & sleep 8
-          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output"
+                    "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --soak=1800
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: retina
+          name: soak
           path: ${{ runner.temp }}/output

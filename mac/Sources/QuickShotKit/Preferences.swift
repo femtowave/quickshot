@@ -46,6 +46,12 @@ enum CaptureFiles {
     static func newFile(movie: Bool) throws -> URL {
         try folder(movie: movie).appendingPathComponent(name(movie: movie))
     }
+    /// Leave room to finish the file and for the Mac itself.
+    static func isAlmostFull(_ file: URL) -> Bool {
+        let volume = try? FileManager.default.attributesOfFileSystem(forPath: file.deletingLastPathComponent().path)
+        guard let free = volume?[.systemFreeSize] as? NSNumber else { return false }
+        return free.int64Value < 300_000_000
+    }
     static func checkWritable(_ folder: URL) throws {
         let probe = folder.appendingPathComponent(".QuickShot-\(UUID().uuidString).tmp")
         try Data([1]).write(to: probe)

@@ -60,7 +60,15 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(RecordingArea.allowed(Box(0, 0, 31, 100)))
         XCTAssertTrue(RecordingArea.allowed(Box(0, 0, 32, 32)))
         XCTAssertTrue(RecordingArea.allowed(Box(0, 0, 4096, 2160)))
-        XCTAssertFalse(RecordingArea.allowed(Box(0, 0, 4096, 2161)))
+        for (w, h) in [(5120, 2880), (4112, 2658), (6016, 3384), (2880, 5120), (4096, 2161)] {
+            let size = RecordingArea.outputSize(Box(0, 0, w, h))
+            XCTAssertTrue(RecordingArea.allowed(Box(0, 0, w, h)))
+            XCTAssert(size.width <= 4096 && size.height <= 4096 && size.width * size.height <= 4096 * 2160)
+            XCTAssert(size.width % 2 == 0 && size.height % 2 == 0)
+            XCTAssertEqual(Double(size.width) / Double(size.height), Double(w) / Double(h), accuracy: 0.002)
+        }
+        XCTAssert(RecordingArea.outputSize(Box(0, 0, 401, 251)) == (402, 252))
+        XCTAssertFalse(RecordingArea.allowed(Box(0, 0, 6000, 32)))
         XCTAssertEqual(RecordingArea.even(Box(10, 10, 33, 34), screenWidth: 100, screenHeight: 100), Box(10, 10, 34, 34))
         XCTAssertEqual(RecordingArea.even(Box(67, 0, 33, 101), screenWidth: 100, screenHeight: 101), Box(66, 0, 34, 100))
         let m = Box(0, 0, 1440, 900)
