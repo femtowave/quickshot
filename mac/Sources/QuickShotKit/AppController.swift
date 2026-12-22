@@ -80,7 +80,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         let now = NSScreen.screens.map(\.frame)
         guard now != screens else { return }
         screens = now
-        if mode == .selecting { dismiss() } else if mode == .recording { stop() }
+        if mode == .selecting { dismiss() } else if mode == .recording { NSLog("The displays changed"); stop() }
     }
     @objc private func housekeeping() {
         if let pending, NSPasteboard.general.changeCount != pending.change { self.pending = nil }
@@ -288,7 +288,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
         switch outcome {
         case .canceled: toast.show(UI.canceled, UI.noFrames)
-        case .saved(_, interrupted: true): toast.show(UI.interrupted, (CaptureFiles.isAlmostFull(file) ? UI.diskLow + "\n" : "") + file.path)
+        case .saved(_, let reason?): toast.show(UI.interrupted, "\(reason)\n\(file.path)")
         case .saved(let skipped, _) where skipped > 0: toast.show(UI.lostFrames, "\(UI.skipped)\(skipped)\n\(file.path)")
         case .saved: toast.show(UI.videoSaved, file.path)
         case .failed(let reason, let partial):

@@ -162,7 +162,7 @@ final class OutputTests: XCTestCase {
             try await Task.sleep(nanoseconds: 1_500_000_000)
             recorder.stop()
             let outcome = await task.value
-            guard case .saved(let skipped, false) = outcome else { XCTFail("\(outcome)"); continue }
+            guard case .saved(let skipped, nil) = outcome else { XCTFail("\(outcome)"); continue }
             let expected = Double(recorder.milliseconds * Recorder.fps / 1000)
             XCTAssertLessThan(Double(skipped), max(3, expected * 0.1), "The frame clock is late")
             print("\(sound): \(skipped) frames skipped, \(recorder.busyTicks) while the encoder was busy")
