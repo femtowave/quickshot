@@ -57,7 +57,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
     private var mixer = Mixer()
     private var audioBacklog: [CMSampleBuffer] = []
     private(set) var busyTicks = 0
-    private var wroteFrames = false
+    private var wroteFrames = false, finishTried = false
     private var observers: [NSObjectProtocol] = []
 
     public init(_ request: Request) { self.request = request }
@@ -100,11 +100,12 @@ public final class Recorder: NSObject, @unchecked Sendable {
             guard wroteFrames else {
                 if writer?.status == .writing { writer?.cancelWriting() }
                 try? FileManager.default.removeItem(at: part)
-                if error is CancellationError { return .canceled }
-                return .failed((error as? CaptureError)?.message ?? error.localizedDescription, partial: nil)
+                if error is CancellationError, !lock.withLock({ interrupted }) { return .canceled }
+                let reason = error is CancellationError ? "The capture service stopped" : (error as? CaptureError)?.message ?? error.localizedDescription
+                return .failed(reason, partial: nil)
             }
             // Finish what was recorded before the problem.
-            if writer?.status == .writing { await writer?.finishWriting() }
+            if writer?.status == .writing, !finishTried { try? await finishWriter() }
             if writer?.status == .completed, (try? FileManager.default.moveItem(at: part, to: request.file)) != nil {
                 return .saved(skipped: 0, interrupted: true)
             }
@@ -112,8 +113,9 @@ public final class Recorder: NSObject, @unchecked Sendable {
         }
     }
 
-    /// ScreenCaptureKit calls can hang. Give up after a while, or at once when the user presses Stop.
-    private func limited(_ seconds: Double, stoppable: Bool, _ work: @escaping @Sendable () async throws -> Void) async throws {
+    /// System media calls can hang. Give up after a while, or at once when the user presses Stop.
+    private func limited(_ seconds: Double, stoppable: Bool, _ problem: String = "The capture service did not respond",
+                         _ work: @escaping @Sendable () async throws -> Void) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             let once = Once()
             Task {
@@ -126,7 +128,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
                     let stop = stoppable && stopping
                     if (stop || ContinuousClock.now > end), once.claim() {
                         lock.withLock { abandoned = true }
-                        done.resume(throwing: stop ? CancellationError() : CaptureError(message: "The capture service did not respond"))
+                        done.resume(throwing: stop ? CancellationError() : CaptureError(message: problem))
                     }
                     try? await Task.sleep(for: .milliseconds(50))
                 }
@@ -374,7 +376,9 @@ public final class Recorder: NSObject, @unchecked Sendable {
     }
 
     private func finishWriter() async throws {
-        await writer?.finishWriting()
+        // A stalled encoder may never answer. The fragments on disk are still there.
+        finishTried = true
+        try await limited(60, stoppable: false, "The video encoder stopped responding") { await self.writer?.finishWriting() }
         if writer?.status != .completed { throw writer?.error ?? CaptureError(message: "AVAssetWriter") }
     }
 

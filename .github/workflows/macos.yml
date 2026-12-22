@@ -41,6 +41,9 @@ jobs:
           swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
           "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output"
           "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --crash
+          hdiutil create -quiet -size 500m -fs HFS+ -volname Small "$RUNNER_TEMP/small.dmg"
+          hdiutil attach -quiet -nobrowse "$RUNNER_TEMP/small.dmg"
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --disk=/Volumes/Small
       - name: Repeat on virtual Retina displays
         run: |
           clang -fobjc-arc -Wl,-undefined,dynamic_lookup mac/Tests/virtual.m -framework Foundation -framework CoreGraphics -o "$RUNNER_TEMP/virtual"

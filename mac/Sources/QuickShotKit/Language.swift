@@ -144,6 +144,9 @@ public enum UI {
              "錄影提前中止，已儲存先前的內容",
              "录屏提前中止，已保存之前的内容")
     }
+    public static var diskLow: String {
+        pick("Less than 300 MB of disk space is left.", "磁碟剩餘空間不到 300 MB。", "磁盘剩余空间不足 300 MB。")
+    }
     public static var lostFrames: String { pick("Recording saved with skipped frames", "錄影已儲存，部分畫面未擷取", "录屏已保存，部分画面未捕获") }
     public static var videoSaved: String { pick("Recording saved", "錄影已儲存", "录屏已保存") }
     public static var skipped: String { pick("Frames skipped: ", "略過畫面數：", "跳过帧数：") }
