@@ -72,9 +72,10 @@ public final class Recorder: NSObject, @unchecked Sendable {
         set { lock.withLock { pauseRequested = newValue } }
     }
     public func stop() { lock.withLock { stopRequested = true } }
-    private func interrupt(_ reason: String) {
+    public func interrupt(_ reason: String) {
         NSLog("Recording interrupted: %@", reason)
-        lock.withLock { problem = problem ?? reason; stopRequested = true }
+        // What happens after the user pressed Stop did not cut the recording short.
+        lock.withLock { if !stopRequested { problem = reason; stopRequested = true } }
     }
     private var stopping: Bool { lock.withLock { stopRequested } }
 
@@ -500,7 +501,8 @@ extension Recorder: SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSa
     }
     /// macOS can end capture itself, for example from its own menu bar control.
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        interrupt(Self.describe(error))
+        // -3817: the user pressed Stop in the menu bar control of macOS.
+        if (error as NSError).code == -3817 { stop() } else { interrupt(Self.describe(error)) }
     }
     public func captureOutput(_ output: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let clock = lock.withLock { microphone }?.synchronizationClock

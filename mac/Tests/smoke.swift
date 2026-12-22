@@ -225,7 +225,7 @@ if let soak = CommandLine.arguments.first(where: { $0.hasPrefix("--soak=") }).fl
     let first = memory(), begun = Date()
     while Date().timeIntervalSince(begun) < soak {
         pause(10)
-        if newest()?.path.hasSuffix(".part.mp4") != true {
+        if newest()?.path.hasSuffix(".part.mp4") != true || messageVisible(pid) {
             screenshot("soak-stopped")
             check(false, "The recording ended by itself after \(Int(Date().timeIntervalSince(begun))) seconds")
             finishExtra()
@@ -332,7 +332,13 @@ if let clip = files(.moviesDirectory, "mp4").max(by: { $0.path < $1.path }) {
         last = on
         frames += 1
     }
-    check(Double(frames) >= seconds * 30 * 0.9, "\(frames) frames in \(seconds) seconds")
+    // The Intel test machines share a processor and encode without hardware.
+    #if arch(x86_64)
+    let share = 0.8
+    #else
+    let share = 0.9
+    #endif
+    check(Double(frames) >= seconds * 30 * share, "\(frames) frames in \(seconds) seconds")
     // The display of a test machine without a monitor passes on fewer changes than a virtual one.
     check(changed > 30 && Double(flips) >= Double(changed) * (scale > 1 ? 0.9 : 0.5), "The picture changed \(flips) times, drawn \(changed) times")
     try? FileManager.default.copyItem(atPath: clip.path, toPath: "\(output)/smoke.mp4")

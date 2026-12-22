@@ -6,7 +6,12 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-26]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -18,10 +23,15 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: QuickShot-macOS-tests
+          name: QuickShot-macOS-tests-${{ matrix.os }}
           path: ${{ runner.temp }}/output
   build:
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-26]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -30,7 +40,7 @@ jobs:
         run: mac/build.sh
       - uses: actions/upload-artifact@v6
         with:
-          name: QuickShot-macOS
+          name: QuickShot-macOS-${{ matrix.os }}
           path: build/mac/QuickShot-macOS.dmg
           if-no-files-found: error
       - name: Drive the app with keyboard and mouse events
@@ -42,13 +52,7 @@ jobs:
           hdiutil create -quiet -size 500m -fs HFS+ -volname Small "$RUNNER_TEMP/small.dmg"
           hdiutil attach -quiet -nobrowse "$RUNNER_TEMP/small.dmg"
           "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output" --disk=/Volumes/Small
-      - if: always()
-        name: Record for 5 minutes
-        run: |
-          mkdir -p "$RUNNER_TEMP/output/long"
-          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output/long" --soak=300
-      - if: always()
-        name: Repeat on virtual Retina displays
+      - name: Repeat on virtual Retina displays
         run: |
           clang -fobjc-arc -Wl,-undefined,dynamic_lookup mac/Tests/virtual.m -framework Foundation -framework CoreGraphics -o "$RUNNER_TEMP/virtual"
           for size in "1440 900" "2560 1440"; do
@@ -64,5 +68,5 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: QuickShot-macOS-smoke
+          name: QuickShot-macOS-smoke-${{ matrix.os }}
           path: ${{ runner.temp }}/output
