@@ -581,7 +581,7 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(lp==WM_RBUTTONUP)menu();
         else if(lp==WM_LBUTTONUP)trigger();
         return 0;
-    case WM_DISPLAYCHANGE:if(mode==Select)dismiss();else stop();return 0;
+    case WM_DISPLAYCHANGE:if(mode==Select)dismiss();else if(mode==Record){rec.early=true;stop();}return 0;
     case WM_TIMER:
         if(wp==2 && mode==Ready && binding!=preferred && bindKey(preferred))notify(ui::restored(),key);
         if(wp==1 && mode==Record)InvalidateRect(h,nullptr,FALSE);return 0;

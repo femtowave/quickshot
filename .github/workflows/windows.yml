@@ -2,7 +2,7 @@ name: Build Windows installer
 on:
   pull_request:
   push:
-    branches: [main, tmp/windows-after]
+    branches: [tmp/windows-after]
     tags: ['v*']
 permissions:
   contents: read
@@ -17,7 +17,20 @@ jobs:
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call build.cmd test || exit /b 1
           call build.cmd || exit /b 1
-          cd build
-          cl /nologo /std:c++17 /EHsc /utf-8 /MT /O2 ..\soak.cpp user32.lib imm32.lib gdi32.lib gdiplus.lib dwmapi.lib ole32.lib mfplat.lib mfreadwrite.lib mfuuid.lib shell32.lib advapi32.lib uuid.lib /link /SUBSYSTEM:CONSOLE || exit /b 1
-          soak.exe
+          python installer.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: QuickShot-Windows-x64
+          path: |
+            build/QuickShot.exe
+            build/QuickShotSetup.exe
+          if-no-files-found: error
+      - name: Upgrade the published version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v2.0.0 -p QuickShotSetup.exe -D old
+          ./upgrade.ps1 old/QuickShotSetup.exe build/QuickShotSetup.exe build/QuickShot.exe

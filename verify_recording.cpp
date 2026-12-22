@@ -86,6 +86,10 @@ int main(){
     printf("%.2f seconds before the capture failed\n",seconds(rec.result));
     expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A failed capture keeps the recording");
 
+    startRecording();pump(1000);
+    SendMessageW(wnd,WM_DISPLAYCHANGE,32,MAKELPARAM(1024,768));pump(10000,true);
+    expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A display change is reported as an early stop");
+
     // With nothing recorded, no file is left behind.
     begin();sel.r=box(40,40,640,360);failGrab=true;record();pump(10000,true);failGrab=false;
     expect(mode==Ready && warnings==1 && !fs::exists(rec.result) && !fs::exists(rec.result+L".part.mp4"),"A recording without frames leaves no file");
