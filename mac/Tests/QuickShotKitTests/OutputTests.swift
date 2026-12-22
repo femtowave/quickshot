@@ -164,7 +164,14 @@ final class OutputTests: XCTestCase {
             let outcome = await task.value
             guard case .saved(let skipped, nil) = outcome else { XCTFail("\(outcome)"); continue }
             let expected = Double(recorder.milliseconds * Recorder.fps / 1000)
-            XCTAssertLessThan(Double(skipped), max(3, expected * 0.1), "The frame clock is late")
+            XCTAssertLessThan(Double(skipped - recorder.busyTicks), max(3, expected * 0.1), "The frame clock is late")
+            // The Intel test machines share a processor and encode without hardware.
+            #if arch(x86_64)
+            let share = 0.25
+            #else
+            let share = 0.1
+            #endif
+            XCTAssertLessThan(Double(recorder.busyTicks), max(3, expected * share), "The encoder is too slow")
             print("\(sound): \(skipped) frames skipped, \(recorder.busyTicks) while the encoder was busy")
 
             let asset = AVURLAsset(url: file)
