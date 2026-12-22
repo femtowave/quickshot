@@ -40,6 +40,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/output"
           swiftc -suppress-warnings mac/Tests/smoke.swift -o "$RUNNER_TEMP/smoke"
           "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output"
+          mkdir -p "$RUNNER_TEMP/output/retina"
+          "$RUNNER_TEMP/smoke" build/mac/QuickShot.app "$RUNNER_TEMP/output/retina" --hidpi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

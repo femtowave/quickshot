@@ -144,9 +144,9 @@ public enum UI {
     }
     public static var partial: String { pick("The partial recording was kept. It may not play.", "已保留部分檔案，可能無法播放。", "已保留部分文件，可能无法播放。") }
     public static var interrupted: String {
-        pick("macOS stopped the recording. Saved up to that point",
-             "macOS 中止了錄影，已儲存先前的內容",
-             "macOS 中止了录屏，已保存之前的内容")
+        pick("The recording was interrupted. Saved up to that point",
+             "錄影被系統或裝置中斷，已儲存先前的內容",
+             "录屏被系统或设备中断，已保存之前的内容")
     }
     public static var lostFrames: String { pick("Recording saved with skipped frames", "錄影已儲存，部分畫面未擷取", "录屏已保存，部分画面未捕获") }
     public static var videoSaved: String { pick("Recording saved", "錄影已儲存", "录屏已保存") }

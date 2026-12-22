@@ -15,6 +15,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var bar: RecordingBar?
     private var barTimer: Timer?
     private var screens: [CGRect] = []
+    private var captures = 0
 
     private var binding: Int?
     private var sound = Sound.silent
@@ -64,7 +65,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     private func updateIcon() {
         let recording = mode == .recording || mode == .finishing
         let image = NSImage(systemSymbolName: recording ? "record.circle.fill" : "camera.viewfinder", accessibilityDescription: "QuickShot")
-        image?.isTemplate = !recording
+        image?.isTemplate = true
         statusItem?.button?.image = image
         statusItem?.button?.contentTintColor = recording ? .systemRed : nil
         statusItem?.button?.toolTip = "QuickShot   \(keyName)"
@@ -130,10 +131,21 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
             return
         }
         mode = .capturing
+        captures += 1
+        let capture = captures
         toast.close()
+        // The capture service can hang. Do not leave the shortcut dead.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, self.mode == .capturing, self.captures == capture else { return }
+            self.captures += 1
+            self.mode = .ready
+            self.warn(UI.noDesktop)
+        }
         Task {
-            guard let images = try? await Screenshot.captureDisplays(),
-                  let session = SelectionSession(images: images, sound: sound) else {
+            let images = try? await Screenshot.captureDisplays()
+            guard captures == capture else { return }
+            guard let images, let session = SelectionSession(images: images, sound: sound) else {
                 mode = .ready
                 warn(UI.noDesktop)
                 return

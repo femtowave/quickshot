@@ -55,6 +55,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
     private var mixer = Mixer()
     private var audioBacklog: [CMSampleBuffer] = []
     private(set) var busyTicks = 0
+    private var observers: [NSObjectProtocol] = []
 
     public init(_ request: Request) { self.request = request }
 
@@ -67,16 +68,21 @@ public final class Recorder: NSObject, @unchecked Sendable {
         set { lock.withLock { pauseRequested = newValue } }
     }
     public func stop() { lock.withLock { stopRequested = true } }
+    private func interrupt() { lock.withLock { interrupted = true; stopRequested = true } }
     private var stopping: Bool { lock.withLock { stopRequested } }
 
     // MARK: Recording
 
     public func run() async -> Outcome {
+        // Keep the Mac awake, and keep App Nap from delaying the frame clock.
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleDisplaySleepDisabled, .latencyCritical], reason: "Recording the screen")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         let part = request.file.appendingPathExtension("part.mp4")
         do {
             try prepareWriter(part)
             try await startCapture()
-            let skipped = try await loop()
+            let skipped = try await runLoop()
             await stopCapture()
             guard let skipped else {
                 writer?.cancelWriting()
@@ -190,9 +196,16 @@ public final class Recorder: NSObject, @unchecked Sendable {
         lock.withLock { microphoneClock = session.synchronizationClock }
         session.startRunning()
         microphone = session
+        // Without this, losing the microphone would silently record the rest without it.
+        observers = [(AVCaptureSession.runtimeErrorNotification, session as AnyObject),
+                     (AVCaptureDevice.wasDisconnectedNotification, device as AnyObject)].map { name, object in
+            NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] _ in self?.interrupt() }
+        }
     }
 
     private func stopCapture() async {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         microphone?.stopRunning()
         microphone = nil
         if let stream { try? await stream.stopCapture() }
@@ -200,14 +213,29 @@ public final class Recorder: NSObject, @unchecked Sendable {
     }
 
     private static func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+    /// Task.sleep and coalesced timers can be tens of milliseconds late.
+    private static func wait(until time: Double) {
+        mach_wait_until(CMClockConvertHostTimeToSystemUnits(CMTime(seconds: time, preferredTimescale: 1_000_000_000)))
+    }
+    private static func wait(_ seconds: Double) { wait(until: now() + seconds) }
+
+    /// The frame clock blocks, so it gets its own thread instead of a shared one.
+    private func runLoop() async throws -> Int? {
+        try await withCheckedThrowingContinuation { done in
+            let thread = Thread { done.resume(with: Result { try self.loop() }) }
+            thread.name = "QuickShot.clock"
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+    }
 
     /// Returns the number of skipped frames, or nil when stopped before the first frame.
-    private func loop() async throws -> Int? {
+    private func loop() throws -> Int? {
         let wait = Self.now()
         while lock.withLock({ latest == nil }) {
             if stopping { return nil }
             if Self.now() - wait > 8 { throw CaptureError(message: "No frames") }
-            try await Task.sleep(nanoseconds: 5_000_000)
+            Self.wait(0.005)
         }
         var origin = Self.now(), resumedAt = origin
         var next = 0, lastWritten = -1, skipped = 0
@@ -219,7 +247,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 while paused && !stopping {
                     // Sound from before the pause can still be on its way.
                     collect(origin: origin, from: resumedAt, to: start)
-                    try await Task.sleep(nanoseconds: 10_000_000)
+                    Self.wait(0.01)
                 }
                 if stopping { break }
                 collect(origin: origin, from: resumedAt, to: start)
@@ -237,25 +265,25 @@ public final class Recorder: NSObject, @unchecked Sendable {
             lock.withLock { elapsedMs = frame * 1000 / Self.fps }
             if let problem = lock.withLock({ audioProblem }) { throw CaptureError(message: problem) }
 
-            let delay = origin + Double(next) / Double(Self.fps) - Self.now()
-            // The default tolerance is large enough to miss frames.
-            if delay > 0 { try await Task.sleep(for: .seconds(delay), tolerance: .zero) }
+            // A stalled encoder must not look like a working recording.
+            if frame - lastWritten > Self.fps * 10 { throw CaptureError(message: "The video encoder stopped responding") }
+            Self.wait(until: origin + Double(next) / Double(Self.fps))
         }
         // Let the last sound arrive, then trim it to the length of the video.
         if request.sound != .silent && !paused {
             let end = Self.now()
-            try await Task.sleep(nanoseconds: UInt64(Self.audioDelay * 1e9))
+            Self.wait(Self.audioDelay)
             collect(origin: origin, from: resumedAt, to: end)
         }
         let limit = Self.now() + 5
         while lastWritten < next - 1, Self.now() < limit {
-            if try append(next - 1) { lastWritten = next - 1 } else { try await Task.sleep(nanoseconds: 5_000_000) }
+            if try append(next - 1) { lastWritten = next - 1 } else { Self.wait(0.005) }
         }
         guard lastWritten >= 0 else { return nil }
         videoInput?.markAsFinished()
         try writeSound(until: next * Mixer.rate / Self.fps)
         while !audioBacklog.isEmpty, Self.now() < limit {
-            try await Task.sleep(nanoseconds: 5_000_000)
+            Self.wait(0.005)
             try flushSound()
         }
         audioInput?.markAsFinished()
@@ -299,7 +327,9 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 guard keep > 0 else { continue }
                 samples = samples.prefix(keep)
             }
-            mixer.add(source: chunk.source, at: Int(((time - origin) * Double(Mixer.rate)).rounded()), Array(samples))
+            // Leave headroom for two sources, with the same gain as on Windows.
+            let gain: Float = request.sound == .mixed ? 0.64 : 1
+            mixer.add(source: chunk.source, at: Int(((time - origin) * Double(Mixer.rate)).rounded()), samples.map { $0 * gain })
         }
     }
 
@@ -380,7 +410,7 @@ extension Recorder: SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSa
     }
     /// macOS can end capture itself, for example from its own menu bar control.
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        lock.withLock { interrupted = true; stopRequested = true }
+        interrupt()
     }
     public func captureOutput(_ output: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let host = CMClockGetHostTimeClock()
