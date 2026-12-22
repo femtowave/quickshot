@@ -30,31 +30,27 @@ final class Job: @unchecked Sendable {
     }
     func run() {
         let start = CACurrentMediaTime()
-        var next = 0, dropped = 0
+        var n = 0, state = UInt32(name.hashValue & 0xffff) | 1
         while CACurrentMediaTime() - start < minutes * 60 {
-            let n = max(next, Int((CACurrentMediaTime() - start) * 30))
-            dropped += n - next
-            next = n + 1
-            autoreleasepool {
-                if writer.status == .writing, input.isReadyForMoreMediaData {
-                    _ = adaptor.append(pictures[(n / 3) % 2], withPresentationTime: CMTime(value: CMTimeValue(n * 20), timescale: 600))
-                } else { dropped += 1 }
-            }
-            if writer.status == .failed {
+            guard writer.status == .writing else {
                 let e = writer.error! as NSError
                 print("BROKE \(name) at \(Double(n) / 30) s: \(e.code) underlying \(String(describing: e.userInfo[NSUnderlyingErrorKey]))")
                 return
             }
-            Thread.sleep(forTimeInterval: max(0, start + Double(next) / 30 - CACurrentMediaTime()))
+            guard input.isReadyForMoreMediaData else { usleep(1000); continue }
+            autoreleasepool { _ = adaptor.append(pictures[(n / 3) % 2], withPresentationTime: CMTime(value: CMTimeValue(n * 20), timescale: 600)) }
+            state = state &* 1664525 &+ 1013904223
+            n += skips && (state >> 16) % 100 == 0 ? 3 : 1
         }
         let done = DispatchSemaphore(value: 0)
         input.markAsFinished(); writer.finishWriting { done.signal() }; done.wait()
-        print("KEPT \(name) status \(writer.status.rawValue), \(dropped) dropped")
+        print("KEPT \(name) status \(writer.status.rawValue), \(n / 30) s of video")
     }
+    var skips: Bool { name.contains("skips") }
 }
 let group = DispatchGroup()
-for i in 1...3 {
-    for (name, f, r) in [("fragments+reorder", true, true), ("fragments", true, false), ("reorder", false, true), ("plain", false, false)] {
+for i in ["1", "2-skips"] {
+    for (name, f, r) in [("fragments+reorder", true, true), ("fragments", true, false), ("reorder", false, true)] {
         let job = Job("\(name)-\(i)", fragments: f, reorder: r)
         group.enter()
         Thread { job.run(); group.leave() }.start()

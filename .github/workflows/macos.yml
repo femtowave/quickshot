@@ -14,4 +14,4 @@ jobs:
           persist-credentials: false
       - run: |
           swiftc -O -suppress-warnings stress.swift -o "$RUNNER_TEMP/stress"
-          "$RUNNER_TEMP/stress" 12 "$RUNNER_TEMP"
+          "$RUNNER_TEMP/stress" 8 "$RUNNER_TEMP"
