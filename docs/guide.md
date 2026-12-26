@@ -1,6 +1,6 @@
 # QuickShot guide
 
-[QuickShot](../README.md) · [Downloads](https://github.com/femtowave/quickshot/releases/tag/v2.2.0)
+[QuickShot](../README.md) · [Downloads](https://github.com/femtowave/quickshot/releases/tag/v2.3.0)
 
 ## Work with a selection
 

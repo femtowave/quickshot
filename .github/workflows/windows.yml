@@ -18,11 +18,20 @@ jobs:
           ref: 040310d2628670a702e9fc1db895acf4ec29f8a9
           path: previous
           persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: f0c9b071deb395eeadf4393fb9b7d84dd4d802c9 # v2.2.0
+          path: previous22
+          persist-credentials: false
       - name: Build QuickShot and its installer
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           pushd previous
+          call build.cmd || exit /b 1
+          python installer.py || exit /b 1
+          popd
+          pushd previous22
           call build.cmd || exit /b 1
           python installer.py || exit /b 1
           popd
@@ -36,7 +45,7 @@ jobs:
             build/QuickShot.exe
             build/QuickShotSetup.exe
           if-no-files-found: error
-      - name: Check per-user upgrade from 2.0.0 on the disposable runner
+      - name: Check per-user upgrades from 2.0.0 and 2.2.0 on the disposable runner
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -46,10 +55,17 @@ jobs:
           }
           $target = "$env:LOCALAPPDATA\QuickShot\QuickShot.exe"
           if (Test-Path $target) { throw "Runner is not clean" }
-          Invoke-TestMsi /i "$pwd\previous\build\QuickShotSetup.msi"
-          if ((Get-Item $target).VersionInfo.ProductVersion -ne "2.0.0") { throw "Prior version missing" }
           $msi = "$pwd\build\QuickShotSetup.msi"
-          Invoke-TestMsi /i $msi
-          if ((Get-FileHash $target).Hash -ne (Get-FileHash build/QuickShot.exe).Hash) { throw "Upgrade mismatch" }
-          Invoke-TestMsi /x $msi
-          if (Test-Path $target) { throw "Uninstall left the app" }
+          $product = [regex]::Match((Get-Content setup.cpp -Raw), 'product=L"([^"]+)"').Groups[1].Value
+          if (!$product -or !(Get-Content installer.py -Raw).Contains($product)) { throw "Setup and MSI product codes differ" }
+          foreach ($old in @("previous", "previous22")) {
+            $version = if ($old -eq "previous") { "2.0.0" } else { "2.2.0" }
+            Invoke-TestMsi /i "$pwd\$old\build\QuickShotSetup.msi"
+            if ((Get-Item $target).VersionInfo.ProductVersion -ne $version) { throw "Prior version $version missing" }
+            Invoke-TestMsi /i $msi
+            if ((Get-Item $target).VersionInfo.ProductVersion -ne "2.3.0") { throw "Incorrect version" }
+            if ((Get-FileHash $target).Hash -ne (Get-FileHash build/QuickShot.exe).Hash) { throw "Upgrade mismatch" }
+            Invoke-TestMsi /x $msi
+            if (Test-Path $target) { throw "Uninstall left the app" }
+            Write-Host "Upgraded from $version and uninstalled successfully"
+          }

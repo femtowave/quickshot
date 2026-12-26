@@ -1,4 +1,4 @@
-# QuickShot 2.2.0 for macOS
+# QuickShot 2.3.0 for macOS
 
 Click the size badge or press **D**. Change **Output** to resize the entire screenshot without changing the selection. Choose Original, 720p, 1080p, 2K (2560 × 1440), 4K or Custom. Lock aspect ratio fits the image inside the target and rotates preset bounds for portrait captures. Unlock to stretch to exact dimensions. Check the PNG size before applying. This affects Copy and Save for this capture only.
 
@@ -8,7 +8,7 @@ Press **⌥S** to start. **F2** recalls the last area, **W** selects a window an
 
 **L** starts experimental scrolling capture. Select just the document, avoid sticky headers, choose Continue, scroll half a page and press **⌥S** again. Repeat or choose Copy. The join requires unique exact overlap of at least 20% and 16 rows. Check the result before sharing. The cap is 32 million pixels and 32,000 pixels in height.
 
-## 2.2.0 新功能
+## 截圖與標註
 
 點選框選區左上角的尺寸或按 **D**。只改「輸出解析度」就能保留完整畫面。選擇原始、720p、1080p、2K（2560 × 1440）、4K 或自訂。鎖定比例時會等比縮放到指定範圍內，直圖的預設尺寸會自動轉向。取消鎖定會拉伸至指定寬高。下方會預覽實際像素。只套用於這次複製或儲存的截圖。
 
@@ -21,7 +21,7 @@ A native Swift version of QuickShot 2 for macOS 14 Sonoma or later, on Apple sil
 
 ## Install
 
-1. Open **[QuickShot-2.2.0-macOS-universal.dmg](https://github.com/femtowave/quickshot/releases/download/v2.2.0/QuickShot-2.2.0-macOS-universal.dmg)** and drag **QuickShot** to **Applications**.
+1. Open **[QuickShot-2.3.0-macOS-universal.dmg](https://github.com/femtowave/quickshot/releases/download/v2.3.0/QuickShot-2.3.0-macOS-universal.dmg)** and drag **QuickShot** to **Applications**.
 2. The build is not notarized by Apple, so macOS blocks the first launch. Open it once, then choose **System Settings → Privacy & Security → Open Anyway**.
 3. Press **⌥S**. Allow QuickShot under **Privacy & Security → Screen & System Audio Recording**, then quit and reopen it.
 
@@ -67,7 +67,7 @@ The second command creates **build/mac/QuickShot.app** and **QuickShot-macOS.dmg
 
 支援 macOS 14 以上，Apple 晶片與 Intel 皆可。
 
-1. 打開 **QuickShot-2.2.0-macOS-universal.dmg**，把 **QuickShot** 拖到「應用程式」。
+1. 打開 **QuickShot-2.3.0-macOS-universal.dmg**，把 **QuickShot** 拖到「應用程式」。
 2. 這個版本沒有 Apple 公證，第一次開啟會被擋下。請到「系統設定」→「隱私權與安全性」，按「強制打開」。
 3. 按 **⌥S**（Option + S），在「隱私權與安全性」→「螢幕與系統錄音」允許 QuickShot，然後結束並重新開啟。
 
