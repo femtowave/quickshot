@@ -20,7 +20,7 @@ public enum Language: Int, CaseIterable {
 public enum UI {
     public static var current = Language.english
 
-    private static func pick(_ english: String, _ traditional: String, _ simplified: String) -> String {
+    static func pick(_ english: String, _ traditional: String, _ simplified: String) -> String {
         [english, traditional, simplified][current.rawValue]
     }
 

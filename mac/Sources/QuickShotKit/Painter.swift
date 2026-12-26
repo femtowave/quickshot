@@ -1,6 +1,9 @@
 import AppKit
 
 public struct Mark {
+    var label = ""
+    var color = NSColor(srgbRed: 1, green: 83.0/255, blue: 63.0/255, alpha: 1)
+    var stroke = 4
     public var kind: Tool
     public var a: Point, b: Point
     public init(kind: Tool, a: Point, b: Point) { self.kind = kind; self.a = a; self.b = b }
@@ -62,29 +65,42 @@ struct Painter {
     // MARK: Marks
 
     /// Marks use the same coordinates as `area`, which also clips them.
-    func marks(_ list: [Mark], in area: Box) {
+    func marks(_ list: [Mark], in area: Box, source: CGImage? = nil) {
         guard !list.isEmpty else { return }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         area.cgRect.clip()
-        for m in list {
+        for m in list.filter({ $0.kind != .mask }) + list.filter({ $0.kind == .mask }) {
             let r = Box(min(m.a.x, m.b.x), min(m.a.y, m.b.y), abs(m.a.x - m.b.x), abs(m.a.y - m.b.y))
             switch m.kind {
-            case .arrow: arrow(from: CGPoint(x: m.a.x, y: m.a.y), to: CGPoint(x: m.b.x, y: m.b.y))
-            case .box: frame(r, 3 * scale, Self.mark)
+            case .arrow: arrow(from: CGPoint(x: m.a.x, y: m.a.y), to: CGPoint(x: m.b.x, y: m.b.y), mark: m)
+            case .box: frame(r, CGFloat(m.stroke) * scale, m.color)
+            case .text:
+                let font = NSFont.boldSystemFont(ofSize: CGFloat(px(13 + 2 * m.stroke)))
+                (m.label as NSString).draw(at: CGPoint(x: m.a.x, y: m.a.y), withAttributes: [.font: font, .foregroundColor: m.color])
+            case .number:
+                let radius = px(13 + 2 * m.stroke)
+                let circle = Box(m.a.x - radius, m.a.y - radius, radius * 2, radius * 2)
+                dot(circle, m.color)
+                text(circle, m.label, radius, m.color == NSColor.white ? Self.ink : Self.white, bold: true)
+            case .pixelate, .blur:
+                let rect = r.cgRect.intersection(area.cgRect)
+                if let source, !rect.isEmpty, let part = ImageTools.effect(source, rect: rect, blur: m.kind == .blur, scale: scale) {
+                    NSImage(cgImage: part, size: rect.size).draw(in: rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+                } else { fill(r, 0, Self.ink) }
             case .mask: fill(Box(r.left, r.top, r.width + 1, r.height + 1), 0, Self.color(12, 17, 23))
             case .undo: break
             }
         }
     }
-    private func arrow(from a: CGPoint, to b: CGPoint) {
+    private func arrow(from a: CGPoint, to b: CGPoint, mark: Mark) {
         let dx = b.x - a.x, dy = b.y - a.y, length = hypot(dx, dy)
         guard length >= 1 else { return }
-        let width = 4 * scale, ux = dx / length, uy = dy / length
+        let width = CGFloat(mark.stroke) * scale, ux = dx / length, uy = dy / length
         let head = min(5 * width, length), half = head * 0.4
         let base = CGPoint(x: b.x - ux * head, y: b.y - uy * head)
-        if length > head { line(a, CGPoint(x: base.x + ux, y: base.y + uy), width, Self.mark) }
-        Self.mark.setFill()
+        if length > head { line(a, CGPoint(x: base.x + ux, y: base.y + uy), width, mark.color) }
+        mark.color.setFill()
         let path = NSBezierPath()
         path.move(to: b)
         path.line(to: CGPoint(x: base.x - uy * half, y: base.y + ux * half))
@@ -104,6 +120,8 @@ struct Painter {
         var sound = Sound.silent
         /// Show the hint and guides only on the screen that holds the pointer.
         var pointerHere = true
+        var source: CGImage?
+        var countdown = 0
     }
 
     func overlay(_ o: Overlay) {
@@ -120,7 +138,7 @@ struct Painter {
                      Box(left: r.right, top: r.top, right: m.right, bottom: r.bottom)]
         where part.width > 0 && part.height > 0 { fill(part, 0, shade) }
 
-        marks(o.marks, in: r)
+        marks(o.marks, in: r, source: o.source)
         frame(Box(r.left - 1, r.top - 1, r.width + 2, r.height + 2), 2 * scale, Self.mint)
         let s = px(4)
         for x in [r.left, (r.left + r.right) / 2, r.right] {
@@ -141,7 +159,19 @@ struct Painter {
         text(size, "\(r.width) × \(r.height) px", bar.px(14), Self.mint, bold: true, mono: true)
         guard showTools else { return }
         toolbar(bar, o)
-        if o.sound != .silent {
+        if o.countdown > 0 {
+            let badge = Box(r.left + r.width/2 - px(36), r.top + r.height/2 - px(36), px(72), px(72))
+            fill(badge, px(16), Self.ink)
+            text(badge, String(o.countdown), px(34), Self.mint, bold: true)
+        }
+        let names = [UI.pick("Text","文字","文字"), "①", UI.pick("Pin","釘選","置顶"), "OCR", "•••"]
+        for (i, button) in bar.extras(badges.audio).enumerated() {
+            let active = (i == 0 && o.tool == .text) || (i == 1 && o.tool == .number) ||
+                (i == 4 && (o.tool == .blur || o.tool == .pixelate))
+            fill(button, bar.px(7), active ? Self.mint : Self.ink)
+            text(button, names[i], bar.px(13), active ? Self.ink : Self.white, bold: true)
+        }
+        do {
             fill(badges.audio, bar.px(7), Self.ink)
             text(badges.audio, UI.audioBadge + o.sound.name, bar.px(13), Self.mint, bold: true)
         }
@@ -174,7 +204,9 @@ struct Painter {
         for (tool, name) in zip(Tool.allCases, [UI.arrow, UI.box, UI.mask, UI.undo]) {
             let button = tile(303 + 52 * tool.rawValue, 48), active = o.tool == tool
             if hover == .tool(tool) || active { fill(button, z(8), Self.color(46, 69, 88)) }
-            text(button, name, z(english ? 12 : 14), active ? Self.mint : Self.white, bold: true)
+            let color = active ? Self.mint : (tool == .undo && o.marks.isEmpty ? Self.dim : Self.white)
+            text(Box(button.left, button.top, button.width, z(19)), ["↗","□","■","⌘Z"][tool.rawValue-1], z(13), color)
+            text(Box(button.left, button.top + z(19), button.width, z(21)), name, z(english ? 11 : 13), color, bold: true)
         }
         if hover == .cancel { fill(tile(563, 42), z(9), Self.color(52, 68, 84)) }
 
@@ -201,7 +233,7 @@ struct Painter {
     static let barSize = (width: 279, height: 48)
     static let pauseStart = 122, stopStart = 190
 
-    func recordingBar(_ state: BarState) {
+    func recordingBar(_ state: BarState, peak: Float = 0, minutes: Int? = nil) {
         let cell = { (x: Int, w: Int) in Box(px(x), 0, px(w), px(Self.barSize.height)) }
         fill(Box(0, 0, px(Self.barSize.width), px(Self.barSize.height)), px(11), Self.ink)
         let ms: Int, paused: Bool
@@ -215,7 +247,9 @@ struct Painter {
         }
         let s = ms / 1000
         dot(Box(px(15), px(19), px(10), px(10)), paused ? Self.dim : Self.red)
-        text(cell(29, 88), String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60), px(16), Self.white, bold: true, mono: true)
+        text(Box(px(29),0,px(88),px(32)), String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60), px(16), Self.white, bold: true, mono: true)
+        if let minutes { text(Box(px(6),px(26),px(75),px(18)), "~\(minutes) min", px(11), Self.dim) }
+        if !paused && peak > 0 { fill(Box(px(82),px(32),px(max(2,Int(33 * peak))),px(6)), 0, peak > 0.92 ? Self.red : Self.mint) }
         if case .saving = state { text(cell(119, 155), UI.saving, px(14), Self.dim); return }
         fill(Box(px(Self.pauseStart), px(6), px(61), px(36)), px(8), Self.color(42, 61, 79))
         text(cell(Self.pauseStart, 61), paused ? UI.resume : UI.pause, px(13), Self.white, bold: true)

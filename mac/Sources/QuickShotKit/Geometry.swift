@@ -91,9 +91,9 @@ public struct Selection {
 
 public enum Action: Equatable {
     case none, copy, save, record, cancel
-    case tool(Tool)
+    case tool(Tool), extra(Int)
 }
-public enum Tool: Int, CaseIterable { case arrow = 1, box, mask, undo }
+public enum Tool: Int, CaseIterable { case arrow = 1, box, mask, undo, text, number, pixelate, blur }
 
 public struct Toolbar {
     public private(set) var bounds = Box()
@@ -107,7 +107,7 @@ public struct Toolbar {
         if dx < px(129) { return .copy }
         if dx < px(233) { return .save }
         if dx < px(353) { return .record }
-        for tool in Tool.allCases where dx < px(353 + 52 * tool.rawValue) { return .tool(tool) }
+        for tool in Tool.allCases.prefix(4) where dx < px(353 + 52 * tool.rawValue) { return .tool(tool) }
         return .cancel
     }
 
@@ -185,5 +185,5 @@ public enum RecordingArea {
 /// symbols, so fall back to the physical ANSI key position.
 public func shortcutLetter(_ characters: String?, keyCode: UInt16) -> Character? {
     if let c = characters?.lowercased().first, c.isASCII, c.isLetter { return c }
-    return [0: "a", 1: "s", 6: "z", 8: "c", 15: "r"][keyCode]
+    return [0: "a", 1: "s", 6: "z", 8: "c", 15: "r", 17: "t", 45: "n", 35: "p", 31: "o", 37: "l", 2: "d", 13: "w", 46: "m"][keyCode]
 }
