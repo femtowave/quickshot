@@ -43,6 +43,11 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
     // Guarded by `lock`.
     private var latest: CVPixelBuffer?
+    // A pair of updates can arrive together after a WindowServer stall.
+    // Retain at most one earlier update and never replay stale video.
+    private var previous: (CVPixelBuffer, Double)?
+    private var arrived = 0.0
+    private var pendingImage = false
     private var chunks: [Chunk] = []
     private var stopRequested = false, pauseRequested = false, isReady = false, problem: String?
     private var elapsedMs = 0, audioProblem: String?
@@ -343,11 +348,18 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 resumedAt = Self.now()
                 origin += resumedAt - start
                 mixer.restart()
+                lock.withLock { previous = nil }
             }
             try autoreleasepool {
                 let elapsed = Self.now() - origin
                 let frame = max(next, Int(elapsed * Double(Self.fps)))
                 skipped += frame - next
+                // Use spare time in this tick when the encoder is briefly busy.
+                // Leave at least 8 ms for audio, scheduling and stop requests.
+                let deadline = origin + Double(frame + 1) / Double(Self.fps) - 0.008
+                while videoInput?.isReadyForMoreMediaData == false && !stopping && Self.now() < deadline {
+                    Self.wait(0.001)
+                }
                 if try append(frame) { lastWritten = frame } else { skipped += 1; busyTicks += 1 }
                 next = frame + 1
                 collect(origin: origin, from: resumedAt, to: .infinity)
@@ -394,7 +406,14 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
     private func append(_ frame: Int) throws -> Bool {
         guard writer?.status == .writing else { throw writer?.error ?? CaptureError(message: "AVAssetWriter") }
-        guard videoInput?.isReadyForMoreMediaData == true, let buffer = lock.withLock({ latest }) else { return false }
+        guard videoInput?.isReadyForMoreMediaData == true else { return false }
+        let image: CVPixelBuffer? = lock.withLock {
+            defer { previous = nil }
+            if let previous, Self.now() - previous.1 < 0.065, !stopRequested { return previous.0 }
+            pendingImage = false
+            return latest
+        }
+        guard let buffer = image else { return false }
         let time = CMTime(value: CMTimeValue(frame * Int(Self.videoScale) / Self.fps), timescale: Self.videoScale)
         guard adaptor?.append(buffer, withPresentationTime: time) == true else {
             throw writer?.error ?? CaptureError(message: "AVAssetWriter")
@@ -512,7 +531,12 @@ extension Recorder: SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSa
         guard type == .screen, let image = buffer.imageBuffer,
               let info = (CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
-        lock.withLock { latest = image }
+        lock.withLock {
+            if pendingImage, let latest, !pauseRequested { previous = (latest, arrived) }
+            latest = image
+            arrived = Self.now()
+            pendingImage = true
+        }
     }
     /// macOS can end capture itself, for example from its own menu bar control.
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
