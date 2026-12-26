@@ -117,12 +117,25 @@ int main(){
             PostMessageW(dialog,WM_COMMAND,IDOK,0);
         }
     };
+    const auto badge=layoutBadges(sel.r,monitor({sel.r.right-1,sel.r.bottom-1}),monitor({sel.r.left,sel.r.top}),tool()).size;
+    const auto initialArea=sel.r;
+    auto chooseOutput=[](HWND,UINT,UINT_PTR timer,DWORD){
+        auto dialog=GetActiveWindow();
+        if(!dialog || !GetDlgItem(dialog,11))return;
+        KillTimer(nullptr,timer);
+        SendDlgItemMessageW(dialog,11,CB_SETCURSEL,2,0);
+        SendMessageW(dialog,WM_COMMAND,MAKEWPARAM(11,CBN_SELCHANGE),0);
+        PostMessageW(dialog,WM_COMMAND,IDOK,0);
+    };
+    SetTimer(nullptr,0,100,chooseOutput);
+    procedure(wnd,WM_LBUTTONDOWN,0,MAKELPARAM(badge.left+1,badge.top+1));
+    expect(screenshotOutput.choice==2 && EqualRect(&sel.r,&initialArea),"Size badge preserves the selected area");
     SetTimer(nullptr,0,100,fill);
-    exactSize();
+    procedure(wnd,WM_KEYDOWN,'D',0);
     expect(width(sel.r)==512 && height(sel.r)==280,"Exact size dialog");
     penMode=5;SetTimer(nullptr,0,100,fill);placeLabel({80,80});
     expect(marks.size()==1 && marks[0].text==L"標註 123","Unicode label");
-    Input review{L"OCR",L"Review",false,true};SetTimer(nullptr,0,100,fill);
+    Input review{L"OCR",L"Review",true};SetTimer(nullptr,0,100,fill);
     expect(prompt(review) && review.value==L"標註 123","OCR review dialog edits text");
     picture(Output::Pin);
     auto pin=FindWindowW(L"QuickShot.Pin",nullptr);
@@ -136,6 +149,7 @@ int main(){
         expect(!IsWindow(pin),"Pin closed");
     }
     delayed=true;begin();sel.r=box(40,40,640,360);
+    expect(screenshotOutput.choice==0,"Next screenshot defaults to original size");
     record();expect(countdown==3 && mode==Select,"Delayed start armed");
     pump(3450);expect(mode==Record && !countdown,"Delayed start fired");
     pump(500);stop();pump(10000,true);delayed=false;
