@@ -2,6 +2,9 @@
 #define _UNICODE
 #define NOMINMAX
 #include <windows.h>
+#include <commctrl.h>
+#include <shlwapi.h>
+#include <gdiplus.h>
 #include <msi.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -15,11 +18,12 @@ namespace fs=std::filesystem;
 namespace {
 using ui::Phrase;
 constexpr Phrase title{L"QuickShot Setup",L"安裝 QuickShot",L"安装 QuickShot"};
-constexpr Phrase prompt{L"Choose your language",L"請選擇語言",L"请选择语言"};
+constexpr Phrase prompt{L"Language",L"介面語言",L"界面语言"};
 constexpr Phrase about{
-    L"Install for this Windows account and start QuickShot at sign-in. Press Alt + S to select an area. You can change the language from the tray menu.",
-    L"安裝至目前的 Windows 帳戶，登入時自動啟動。按 Alt + S 框選範圍。日後可在系統匣選單切換語言。",
-    L"安装到当前 Windows 帐户，登录时自动启动。按 Alt + S 框选区域。以后可在托盘菜单中切换语言。"};
+    L"Installs for your account and starts at sign-in.\nChange the language from the tray menu.",
+    L"僅安裝至目前帳戶，登入時自動啟動。\n可在系統匣選單切換語言。",
+    L"仅安装到当前帐户，登录时自动启动。\n可在托盘菜单切换语言。"};
+constexpr Phrase shortcut{L"Alt + S   Capture",L"Alt + S   擷取",L"Alt + S   截图"};
 constexpr Phrase install{L"Install",L"安裝",L"安装"};
 constexpr Phrase cancel{L"Cancel",L"取消",L"取消"};
 constexpr Phrase busy{L"Installing QuickShot…",L"正在安裝 QuickShot…",L"正在安装 QuickShot…"};
@@ -38,6 +42,7 @@ void selectLanguage(HWND dlg,ui::Language lang){
     SetWindowTextW(dlg,title());
     SetDlgItemTextW(dlg,52,prompt());
     SetDlgItemTextW(dlg,54,about());
+    SetDlgItemTextW(dlg,55,shortcut());
     SetDlgItemTextW(dlg,IDOK,install());
     SetDlgItemTextW(dlg,IDCANCEL,cancel());
 }
@@ -89,7 +94,82 @@ bool launch(HWND dlg){
     CoTaskMemFree(local);
     return (INT_PTR)ShellExecuteW(dlg,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL)>32;
 }
-INT_PTR CALLBACK dialog(HWND dlg,UINT msg,WPARAM w,LPARAM){
+constexpr COLORREF paper=RGB(250,249,245),ink=RGB(29,45,54),slate=RGB(73,94,99);
+bool contrast=false;
+HBRUSH paperBrush=nullptr;
+void drawBanner(const DRAWITEMSTRUCT& item){
+    auto module=GetModuleHandleW(nullptr);
+    auto res=FindResourceW(module,MAKEINTRESOURCEW(11),RT_RCDATA);
+    auto bytes=res?static_cast<const BYTE*>(LockResource(LoadResource(module,res))):nullptr;
+    auto stream=bytes?SHCreateMemStream(bytes,SizeofResource(module,res)):nullptr;
+    RECT r=item.rcItem;
+    bool painted=false;
+    if(stream){
+        {
+            Gdiplus::Bitmap image(stream);
+            if(image.GetLastStatus()==Gdiplus::Ok){
+                Gdiplus::Graphics canvas(item.hDC);
+                canvas.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                int width=r.right-r.left,height=r.bottom-r.top;
+                // Fit the 3:1 art even when the system dialog font changes.
+                int h=(std::min)(height,width/3);
+                FillRect(item.hDC,&r,paperBrush);
+                painted=canvas.DrawImage(&image,(width-3*h)/2,(height-h)/2,3*h,h)==Gdiplus::Ok;
+            }
+        }
+        stream->Release();
+    }
+    if(!painted)DrawTextW(item.hDC,L"QuickShot",-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+}
+void drawButton(NMCUSTOMDRAW& button){
+    auto dc=button.hdc;
+    auto r=button.rc;
+    const bool primary=button.hdr.idFrom==IDOK;
+    const auto state=button.uItemState;
+    const bool down=(state&CDIS_SELECTED)!=0,hot=(state&CDIS_HOT)!=0;
+    auto fill=primary?(down?ink:hot?RGB(43,92,87):RGB(40,74,74)):
+                      (down?RGB(212,225,220):hot?RGB(228,235,230):paper);
+    if(state&CDIS_DISABLED)fill=RGB(230,233,230);
+    int saved=SaveDC(dc);
+    FillRect(dc,&r,paperBrush);
+    SelectObject(dc,GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc,fill);
+    SelectObject(dc,GetStockObject(NULL_PEN));
+    int diameter=(r.bottom-r.top)/2;
+    RoundRect(dc,r.left,r.top,r.right,r.bottom,diameter,diameter);
+    SetBkMode(dc,TRANSPARENT);
+    SetTextColor(dc,primary && !(state&CDIS_DISABLED)?paper:ink);
+    auto hwnd=button.hdr.hwndFrom;
+    SelectObject(dc,reinterpret_cast<HFONT>(SendMessageW(hwnd,WM_GETFONT,0,0)));
+    wchar_t caption[64]{};
+    GetWindowTextW(hwnd,caption,64);
+    DrawTextW(dc,caption,-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+    if(state&CDIS_FOCUS){InflateRect(&r,-4,-4);DrawFocusRect(dc,&r);}
+    RestoreDC(dc,saved);
+}
+INT_PTR CALLBACK dialog(HWND dlg,UINT msg,WPARAM w,LPARAM l){
+    if(msg==WM_DRAWITEM && w==50){
+        drawBanner(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
+        return TRUE;
+    }
+    if(!contrast && (msg==WM_CTLCOLORDLG || msg==WM_CTLCOLORSTATIC || msg==WM_CTLCOLORBTN)){
+        auto dc=reinterpret_cast<HDC>(w);
+        auto id=GetDlgCtrlID(reinterpret_cast<HWND>(l));
+        SetBkColor(dc,paper);
+        SetTextColor(dc,id==51 || id==54?slate:ink);
+        return reinterpret_cast<INT_PTR>(paperBrush);
+    }
+    if(!contrast && msg==WM_NOTIFY){
+        auto hdr=reinterpret_cast<NMHDR*>(l);
+        if(hdr->code==NM_CUSTOMDRAW && (hdr->idFrom==IDOK || hdr->idFrom==IDCANCEL)){
+            auto& button=*reinterpret_cast<NMCUSTOMDRAW*>(l);
+            if(button.dwDrawStage==CDDS_PREPAINT){
+                drawButton(button);
+                SetWindowLongPtrW(dlg,DWLP_MSGRESULT,CDRF_SKIPDEFAULT);
+                return TRUE;
+            }
+        }
+    }
     if(msg==WM_INITDIALOG){
         auto icon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1));
         SendMessageW(dlg,WM_SETICON,ICON_SMALL,(LPARAM)icon);
@@ -129,7 +209,16 @@ INT_PTR CALLBACK dialog(HWND dlg,UINT msg,WPARAM w,LPARAM){
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    HIGHCONTRASTW high{};
+    high.cbSize=sizeof(high);
+    contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0) && (high.dwFlags&HCF_HIGHCONTRASTON);
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token=0;
+    Gdiplus::GdiplusStartup(&token,&input,nullptr);
+    paperBrush=CreateSolidBrush(paper);
     auto result=DialogBoxW(instance,MAKEINTRESOURCEW(20),nullptr,dialog);
+    DeleteObject(paperBrush);
+    if(token)Gdiplus::GdiplusShutdown(token);
     CoUninitialize();
     return result==-1?1:0;
 }

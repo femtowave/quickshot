@@ -63,7 +63,7 @@ final class Toast {
     private var panel: NSPanel?
     private var hide: Task<Void, Never>?
 
-    func show(_ title: String, _ note: String) {
+    func show(_ title: String, _ note: String, welcome: Bool = false) {
         close()
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let heading = NSTextField(labelWithString: title)
@@ -83,6 +83,15 @@ final class Toast {
         card.wantsLayer = true
         card.layer?.backgroundColor = Painter.ink.cgColor
         card.layer?.cornerRadius = 12
+        if welcome, let image = Bundle.main.image(forResource: "Dawn") {
+            let banner = NSImageView(image: image)
+            banner.imageScaling = .scaleProportionallyUpOrDown
+            banner.translatesAutoresizingMaskIntoConstraints = false
+            banner.widthAnchor.constraint(equalToConstant: 300).isActive = true
+            banner.heightAnchor.constraint(equalToConstant: 100).isActive = true
+            stack.insertArrangedSubview(banner, at: 0)
+            stack.setCustomSpacing(12, after: banner)
+        }
         card.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),

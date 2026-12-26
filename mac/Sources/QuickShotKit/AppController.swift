@@ -53,7 +53,12 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         if binding != nil && binding != preferred { toast.show(UI.fallback, UI.fallbackHint + keyName) }
         else if binding == nil { toast.show(UI.ready, UI.keyNone) }
-        else if !openedAtLogin { toast.show(UI.ready, keyName + UI.readyHint) }
+        else if !openedAtLogin {
+            let defaults = UserDefaults.standard
+            let firstLaunch = !defaults.bool(forKey: "didShowDawnWelcome")
+            toast.show(UI.ready, keyName + UI.readyHint, welcome: firstLaunch)
+            if firstLaunch { defaults.set(true, forKey: "didShowDawnWelcome") }
+        }
     }
     private var openedAtLogin: Bool {
         guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == AEEventID(kAEOpenApplication) else { return false }

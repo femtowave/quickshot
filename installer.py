@@ -114,7 +114,7 @@ version = Path("../app.rc").read_text(encoding="utf-8")
 Path("version.rc").write_text(version.replace("QuickShot.exe","QuickShotSetup.exe"),encoding="utf-8")
 subprocess.run(["rc","/nologo","/i",".","/fo","setup.res","../setup.rc"],check=True)
 subprocess.run(["cl","/nologo","/std:c++17","/EHsc","/utf-8","/O2","/MT","/W4",
-                "../setup.cpp","setup.res","user32.lib","advapi32.lib","shell32.lib",
+                "../setup.cpp","setup.res","gdi32.lib","gdiplus.lib","shlwapi.lib","user32.lib","advapi32.lib","shell32.lib",
                 "msi.lib","ole32.lib","uuid.lib","/Fe:QuickShotSetup.exe","/link","/SUBSYSTEM:WINDOWS",
                 "/MANIFEST:EMBED","/MANIFESTINPUT:../app.manifest"],check=True)
 print(Path("QuickShotSetup.exe").resolve())

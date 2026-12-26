@@ -13,6 +13,7 @@ app="$out/QuickShot.app"
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/QuickShot"
+cp ../docs/images/quickshot-dawn.png "$app/Contents/Resources/Dawn.png"
 cp Info.plist "$app/Contents/Info.plist"
 
 # Reuse the Windows icon.
