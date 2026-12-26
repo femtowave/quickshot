@@ -49,6 +49,14 @@ public enum Screenshot {
         return ctx.makeImage()
     }
 
+    static func copy(_ png: Data, to board: NSPasteboard) -> Bool {
+        let item = NSPasteboardItem()
+        item.setData(png, forType: .png)
+        if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
+        board.clearContents()
+        return board.writeObjects([item])
+    }
+
     /// PNG with a resolution tag, so Retina captures paste at their on-screen size.
     static func png(_ image: CGImage, scale: CGFloat) -> Data? {
         let data = NSMutableData()

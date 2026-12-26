@@ -181,6 +181,58 @@ int main(){
     pending.reset();fs::remove(custom);
 
 
+    captureDirectory.clear();
+    for(int i=1;i<=4;++i){
+        ScreenshotOutput out{i,true,{}};
+        auto wide=out.pixels(1600,900),portrait=out.pixels(900,1600);
+        auto expected=ScreenshotOutput::sizes[i-1];
+        assert(wide.w==expected.w && wide.h==expected.h);
+        assert(portrait.w==expected.h && portrait.h==expected.w);
+    }
+    ScreenshotOutput customSize{5,true,{600,400}};
+    assert(customSize.pixels(480,160).h==200);
+    customSize.custom={16384,16384};
+    assert(!customSize.pixels(480,160).w);
+
+    selectSample();
+    auto before=sel.r;
+    SizeTemplate dialog;
+    auto h=CreateDialogIndirectParamW(GetModuleHandleW(nullptr),&dialog.d,wnd,sizeProc,0);
+    assert(h);
+    SendDlgItemMessageW(h,11,CB_SETCURSEL,5,0);
+    SendMessageW(h,WM_COMMAND,MAKEWPARAM(11,CBN_SELCHANGE),0);
+    SetDlgItemTextW(h,12,L"0 x 50");
+    assert(!IsWindowEnabled(GetDlgItem(h,IDOK)));
+    SetDlgItemTextW(h,12,L"240 × 120");
+    assert(updateSize(h,false) && screenshotOutput.choice==0);
+    assert(updateSize(h,true) && EqualRect(&before,&sel.r));
+    DestroyWindow(h);
+    press(VK_RETURN);
+    auto header=(BITMAPINFOHEADER*)GlobalLock(fake::image);
+    assert(header && header->biWidth==240 && header->biHeight==80);
+    auto data=(DWORD*)(header+1);
+    assert((data[(79-15)*240+10]&0xffffff)==0x0c1117);
+    assert((data[0]&0xffffff)==0xffffff);
+    GlobalUnlock(fake::image);
+    assert(pending && pending->w==240 && pending->h==80);
+    saveLast();
+    selectSample();
+    screenshotOutput={5,false,{960,480}};
+    press('S',VK_CONTROL);
+    int checked=0;
+    for(auto& f:fs::directory_iterator(fake::root/L"QuickShot")){
+        {
+            Bitmap png(f.path().c_str()); Color c;
+            assert((png.GetWidth()==240 && png.GetHeight()==80) || (png.GetWidth()==960 && png.GetHeight()==480));
+            assert(png.GetPixel(png.GetWidth()/24,png.GetHeight()/5,&c)==Ok && c.GetValue()==0xff0c1117);
+            assert(png.GetPixel(0,0,&c)==Ok && c.GetValue()==0xffffffff);
+            checked+=png.GetWidth()==240?1:2;
+        }
+        fs::remove(f.path());
+    }
+    assert(checked==3);
+    fs::remove(fake::root/L"QuickShot");
+    puts("Screenshot presets, dialog, locked clipboard, save last, exact PNG and scaled masks OK");
     fake::empty();fs::remove(fake::root);
     DestroyWindow(wnd);GdiplusShutdown(token);
 }

@@ -22,7 +22,7 @@ void recall(){
 struct Input {
     const wchar_t* title;
     wstring value;
-    bool size=false,multi=false;
+    bool multi=false;
 };
 INT_PTR CALLBACK inputProc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
@@ -49,13 +49,6 @@ INT_PTR CALLBACK inputProc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         auto buf=chars.data();GetDlgItemTextW(h,10,buf,int(chars.size()));
         auto in=(Input*)GetWindowLongPtrW(h,DWLP_USER);
         if(!*buf)return TRUE;
-        if(in->size){
-            unsigned w=0,hgt=0;wchar_t extra=0;
-            if(swscanf_s(buf,L"%6u %*[xX×] %6u %lc",&w,&hgt,&extra,1)!=2 || !w || !hgt || w>unsigned(desktop.w) || hgt>unsigned(desktop.h)){
-                MessageBeep(MB_ICONWARNING);return TRUE;
-            }
-            sel.r=box(fit(sel.r.left,0,desktop.w-w),fit(sel.r.top,0,desktop.h-hgt),w,hgt);
-        }
         in->value=buf;EndDialog(h,IDOK);return TRUE;
     }
     if(msg==WM_CLOSE || (msg==WM_COMMAND && LOWORD(wp)==IDCANCEL)){EndDialog(h,IDCANCEL);return TRUE;}
@@ -131,7 +124,7 @@ void finishOcr(){
     if(ocrFailed)warn(tr(L"Check Windows OCR languages and selection size.",L"請確認 Windows OCR 語言套件或縮小選區。",L"请检查 Windows OCR 语言包或缩小选区。"));
     else if(resultText.empty())warn(tr(L"No text found.",L"未辨識到文字。",L"未识别到文字。"));
     else{
-        Input in{tr(L"OCR · Review text",L"OCR · 確認辨識文字",L"OCR · 确认识别文字"),resultText,false,true};
+        Input in{tr(L"OCR · Review text",L"OCR · 確認辨識文字",L"OCR · 确认识别文字"),resultText,true};
         if(prompt(in) && mode==Select){
             if(!copyText(in.value))warn(ui::clipboardBusy());
             else {remember();dismiss();notify(tr(L"Text copied",L"已複製文字",L"已复制文字"),ui::pasteHint());}

@@ -456,6 +456,7 @@ void dismiss(){
     canvas.reset();desktop.reset();
 }
 #include "extras.h"
+#include "screenshot_output.h"
 #include "tools.h"
 #include "scroll.h"
 void begin(){
@@ -468,6 +469,7 @@ void begin(){
         canvas.init(width(desk),height(desk));
         POINT p;GetCursorPos(&p);
         sel.init(width(desk),height(desk),{p.x-desk.left,p.y-desk.top});
+        screenshotOutput={};
         marks.clear();penMode=0;drawing=false;mode=Select;
         SetWindowPos(wnd,HWND_TOPMOST,desk.left,desk.top,width(desk),height(desk),SWP_SHOWWINDOW);
         scale=GetDpiForWindow(wnd)/96.f;
@@ -503,6 +505,7 @@ void picture(Output output){
             if(pinShot(shot)){remember();dismiss();}else warn(ui::noArea());
             return;
         }
+        shot=screenshotOutput.render(shot);
         if(output==Output::File){
             if(savePng(shot)){remember();dismiss();}
             return;
