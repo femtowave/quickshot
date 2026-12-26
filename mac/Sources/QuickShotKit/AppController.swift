@@ -18,7 +18,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var captures = 0
     private var lastFile: URL?
     private var strip: (image: CGImage, id: CGDirectDisplayID, area: Box, scale: CGFloat)?
-    private let pins = NSHashTable<PinnedImage>.strongObjects()
+    private var pins: [PinnedImage] = []
     private var delayTask: Task<Void, Never>?
 
     private var binding: Int?
@@ -217,7 +217,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         let rect = CGRect(x: screen.minX + CGFloat(r.left)/scale, y: screen.maxY - CGFloat(r.bottom)/scale,
                           width: CGFloat(r.width)/scale, height: CGFloat(r.height)/scale)
         let pin = PinnedImage(image: image, frame: rect)
-        pins.add(pin)
+        pins.append(pin)
         NotificationCenter.default.addObserver(self, selector: #selector(pinClosed(_:)), name: NSWindow.willCloseNotification, object: pin)
         session.remember(); dismiss()
         pin.makeKeyAndOrderFront(nil)
@@ -225,7 +225,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     @objc private func pinClosed(_ event: Notification) {
         if let pin = event.object as? PinnedImage {
             NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: pin)
-            pins.remove(pin)
+            pins.removeAll { $0 === pin }
         }
     }
     private func recognize() {
@@ -560,3 +560,4 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
     @objc private func quitItem() { NSApp.terminate(nil) }
 }
+
