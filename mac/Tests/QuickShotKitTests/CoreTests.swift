@@ -2,6 +2,14 @@ import XCTest
 @testable import QuickShotKit
 
 final class CoreTests: XCTestCase {
+    func testClockRecoversOnlyShortStaticGaps() {
+        XCTAssertEqual(Recorder.stillTicks(next: 30, frame: 41, changed: false), 30..<41)
+        XCTAssertTrue(Recorder.stillTicks(next: 30, frame: 41, changed: true).isEmpty)
+        XCTAssertTrue(Recorder.stillTicks(next: 0, frame: 4, changed: false).isEmpty)
+        XCTAssertTrue(Recorder.stillTicks(next: 60, frame: 60, changed: false).isEmpty)
+        XCTAssertTrue(Recorder.stillTicks(next: 60, frame: 76, changed: false).isEmpty)
+    }
+
     func testSelectionMatchesWindows() {
         var s = Selection(width: 800, height: 600, pointer: Point(0, 0))
         s.begin(Point(799, 599), 6); s.end(Point(0, 0))
