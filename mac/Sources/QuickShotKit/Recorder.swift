@@ -325,6 +325,38 @@ public final class Recorder: NSObject, @unchecked Sendable {
         }
     }
 
+    // Volume queries may block on network storage and must not hold up the clock.
+    private func monitorDisk() -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "QuickShot.disk", qos: .utility))
+        timer.schedule(deadline: .now() + 1, repeating: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.stopping else { return }
+            let file = self.request.file
+            if CaptureFiles.isAlmostFull(file) {
+                self.interrupt(UI.diskLow)
+                return
+            }
+            let folder = file.deletingLastPathComponent()
+            if let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]),
+               let free = values.volumeAvailableCapacity {
+                let size = self.request.size
+                let rate = min(max(size.width * size.height * 5, 1_000_000), 32_000_000)
+                let remaining = max(0, free - 300_000_000) / ((rate + 160_000) / 8) / 60
+                self.lock.withLock { self.minutes = remaining }
+            }
+        }
+        timer.resume()
+        return timer
+    }
+
+    // ScreenCaptureKit only reports changes. If nothing arrived, the same
+    // surface is valid for the intervening ticks. Bound catch-up to half a
+    // second and never backdate a newly received image.
+    static func stillTicks(next: Int, frame: Int, changed: Bool) -> Range<Int> {
+        guard !changed, next > 0, frame > next, frame - next <= fps / 2 else { return next..<next }
+        return next..<frame
+    }
+
     /// Returns the number of skipped frames, or nil when stopped before the first frame.
     private func loop() throws -> Int? {
         let wait = Self.now()
@@ -333,8 +365,10 @@ public final class Recorder: NSObject, @unchecked Sendable {
             if Self.now() - wait > 8 { throw CaptureError(message: "No frames") }
             Self.wait(0.005)
         }
+        let disk = monitorDisk()
+        defer { disk.cancel() }
         var origin = Self.now(), resumedAt = origin
-        var next = 0, lastWritten = -1, skipped = 0, checkedSecond = 0
+        var next = 0, lastWritten = -1, skipped = 0
         lock.withLock { isReady = true; chunks.removeAll() }
 
         while !stopping {
@@ -355,7 +389,19 @@ public final class Recorder: NSObject, @unchecked Sendable {
             try autoreleasepool {
                 let elapsed = Self.now() - origin
                 let frame = max(next, Int(elapsed * Double(Self.fps)))
-                skipped += frame - next
+                if frame > next {
+                    let (still, changed) = lock.withLock { (latest, pendingImage) }
+                    if let still {
+                        for tick in Self.stillTicks(next: next, frame: frame, changed: changed) {
+                            guard !stopping, !paused, videoBacklog.isEmpty,
+                                  videoInput?.isReadyForMoreMediaData == true else { break }
+                            try submit(still, tick)
+                            lastWritten = tick
+                            next += 1
+                        }
+                    }
+                    skipped += frame - next
+                }
                 if try append(frame) { lastWritten = frame } else { skipped += 1; busyTicks += 1 }
                 next = frame + 1
                 collect(origin: origin, from: resumedAt, to: .infinity)
@@ -365,16 +411,6 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
                 // A stalled encoder must not look like a working recording.
                 if frame - lastWritten > Self.fps * 10 { throw CaptureError(message: "The video encoder stopped responding") }
-                if frame / Self.fps != checkedSecond {
-                    checkedSecond = frame / Self.fps
-                    let folder = request.file.deletingLastPathComponent()
-                    if let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]), let free = values.volumeAvailableCapacity {
-                        let rate = min(max(request.size.width * request.size.height * 5, 1_000_000), 32_000_000)
-                        let remaining = max(0, free - 300_000_000) / ((rate + 160_000) / 8) / 60
-                        lock.withLock { minutes = remaining }
-                    }
-                    if CaptureFiles.isAlmostFull(request.file) { interrupt(UI.diskLow) }
-                }
             }
             Self.wait(until: origin + Double(next) / Double(Self.fps))
         }
