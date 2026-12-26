@@ -2,7 +2,7 @@ name: Build macOS app
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, preview/quickshot-2.2]
     tags: ['v*']
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v6
         with:

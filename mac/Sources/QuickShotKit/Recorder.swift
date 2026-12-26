@@ -12,6 +12,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
         /// Physical pixels from the display's top-left corner, with even sides.
         public var area: Box
         public var scale: CGFloat
+        public var clicks = false
         public var cursor: Bool
         public var sound: Sound
         public var file: URL
@@ -42,6 +43,11 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
     // Guarded by `lock`.
     private var latest: CVPixelBuffer?
+    // A pair of updates can arrive together after a WindowServer stall.
+    // Retain at most one earlier update and never replay stale video.
+    private var previous: (CVPixelBuffer, Double)?
+    private var arrived = 0.0
+    private var pendingImage = false
     private var chunks: [Chunk] = []
     private var stopRequested = false, pauseRequested = false, isReady = false, problem: String?
     private var elapsedMs = 0, audioProblem: String?
@@ -56,6 +62,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
     private var audioInput: AVAssetWriterInput?
     private var audioFormat: CMAudioFormatDescription?
     private var mixer = Mixer()
+    private var videoBacklog: [(Int, CVPixelBuffer)] = []
+    private var queuedBytes = 0
     private var audioBacklog: [CMSampleBuffer] = []
     private(set) var busyTicks = 0
     private var wroteFrames = false, finishTried = false
@@ -65,6 +73,11 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
     // MARK: Control, from any thread
 
+    private var peak: Float = 0
+    private var minutes: Int?
+    func meter() -> (Float, Int?) {
+        lock.withLock { defer { peak = 0 }; return (peak, minutes) }
+    }
     public var ready: Bool { lock.withLock { isReady } }
     public var milliseconds: Int { lock.withLock { elapsedMs } }
     public var paused: Bool {
@@ -221,6 +234,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(Self.fps))
         config.queueDepth = 6
         config.showsCursor = request.cursor
+        if #available(macOS 15, *) { config.showMouseClicks = request.clicks }
         if request.sound.usesSystem {
             config.capturesAudio = true
             config.excludesCurrentProcessAudio = true
@@ -336,6 +350,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 resumedAt = Self.now()
                 origin += resumedAt - start
                 mixer.restart()
+                lock.withLock { previous = nil }
             }
             try autoreleasepool {
                 let elapsed = Self.now() - origin
@@ -352,6 +367,12 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 if frame - lastWritten > Self.fps * 10 { throw CaptureError(message: "The video encoder stopped responding") }
                 if frame / Self.fps != checkedSecond {
                     checkedSecond = frame / Self.fps
+                    let folder = request.file.deletingLastPathComponent()
+                    if let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]), let free = values.volumeAvailableCapacity {
+                        let rate = min(max(request.size.width * request.size.height * 5, 1_000_000), 32_000_000)
+                        let remaining = max(0, free - 300_000_000) / ((rate + 160_000) / 8) / 60
+                        lock.withLock { minutes = remaining }
+                    }
                     if CaptureFiles.isAlmostFull(request.file) { interrupt(UI.diskLow) }
                 }
             }
@@ -368,6 +389,11 @@ public final class Recorder: NSObject, @unchecked Sendable {
             if try append(next - 1) { lastWritten = next - 1 } else { Self.wait(0.005) }
         }
         guard lastWritten >= 0 else { return nil }
+        while !videoBacklog.isEmpty, Self.now() < limit {
+            try drainVideo()
+            if !videoBacklog.isEmpty { Self.wait(0.002) }
+        }
+        if !videoBacklog.isEmpty { throw CaptureError(message: "Video encoder did not drain") }
         videoInput?.markAsFinished()
         try writeSound(until: next * Mixer.rate / Self.fps)
         while !audioBacklog.isEmpty, Self.now() < limit {
@@ -381,13 +407,46 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
     private func append(_ frame: Int) throws -> Bool {
         guard writer?.status == .writing else { throw writer?.error ?? CaptureError(message: "AVAssetWriter") }
-        guard videoInput?.isReadyForMoreMediaData == true, let buffer = lock.withLock({ latest }) else { return false }
+        try drainVideo()
+        let image: CVPixelBuffer? = lock.withLock {
+            defer { previous = nil }
+            if let previous, Self.now() - previous.1 < 0.065, !stopRequested { return previous.0 }
+            pendingImage = false
+            return latest
+        }
+        guard let buffer = image else { return false }
+        if videoBacklog.isEmpty && videoInput?.isReadyForMoreMediaData == true {
+            try submit(buffer, frame)
+        } else {
+            // Keep the original ScreenCaptureKit buffer format for every
+            // submission. On a static screen many ticks share one surface.
+            // Reserve four of the six stream surfaces for incoming updates.
+            guard videoBacklog.count < 45 else { return false }
+            if !videoBacklog.contains(where: { $0.1 === buffer }) {
+                let distinct = Set(videoBacklog.map { ObjectIdentifier($0.1) })
+                guard distinct.count < 2,
+                      queuedBytes + CVPixelBufferGetDataSize(buffer) <= 64 * 1024 * 1024 else { return false }
+                queuedBytes += CVPixelBufferGetDataSize(buffer)
+            }
+            videoBacklog.append((frame,buffer))
+        }
+        return true
+    }
+
+    private func drainVideo() throws {
+        while let (frame, image) = videoBacklog.first, videoInput?.isReadyForMoreMediaData == true {
+            try submit(image,frame)
+            if !videoBacklog.dropFirst().contains(where: { $0.1 === image }) { queuedBytes -= CVPixelBufferGetDataSize(image) }
+            videoBacklog.removeFirst()
+        }
+    }
+
+    private func submit(_ buffer: CVPixelBuffer, _ frame: Int) throws {
         let time = CMTime(value: CMTimeValue(frame * Int(Self.videoScale) / Self.fps), timescale: Self.videoScale)
         guard adaptor?.append(buffer, withPresentationTime: time) == true else {
             throw writer?.error ?? CaptureError(message: "AVAssetWriter")
         }
         wroteFrames = true
-        return true
     }
 
     private func finishWriter() async throws {
@@ -428,6 +487,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
         guard audioInput != nil else { return }
         let start = mixer.written
         let samples = mixer.take(until: frame)
+        let high = samples.reduce(Float.zero) { max($0, abs($1)) }
+        lock.withLock { peak = max(peak, high) }
         if !samples.isEmpty { audioBacklog.append(try soundBuffer(samples, at: start)) }
         try flushSound()
     }
@@ -497,7 +558,12 @@ extension Recorder: SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSa
         guard type == .screen, let image = buffer.imageBuffer,
               let info = (CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
-        lock.withLock { latest = image }
+        lock.withLock {
+            if pendingImage, let latest, !pauseRequested { previous = (latest, arrived) }
+            latest = image
+            arrived = Self.now()
+            pendingImage = true
+        }
     }
     /// macOS can end capture itself, for example from its own menu bar control.
     public func stream(_ stream: SCStream, didStopWithError error: Error) {

@@ -84,6 +84,52 @@ final class OutputTests: XCTestCase {
         XCTAssertEqual([rep.pixelsWide, rep.pixelsHigh, Int(rep.size.width.rounded())], [100, 40, 50])
     }
 
+    func testScrollJoinAndDuplicateRejection() throws {
+        let source = render(128, 180) {
+            for y in 0..<180 {
+                NSColor(srgbRed: CGFloat(y)/200, green: 0, blue: 0, alpha: 1).setFill()
+                CGRect(x: 0, y: y, width: 128, height: 1).fill()
+            }
+        }
+        let a = try XCTUnwrap(source.cropping(to: CGRect(x: 0, y: 0, width: 128, height: 120)))
+        let b = try XCTUnwrap(source.cropping(to: CGRect(x: 0, y: 60, width: 128, height: 120)))
+        let joined = try XCTUnwrap(ImageTools.stitch(a,b))
+        XCTAssertEqual(joined.height,180)
+        for y in [1,59,90,170] {
+            XCTAssertLessThanOrEqual(abs(pixel(joined,10,y)[0] - pixel(source,10,y)[0]), 2)
+        }
+        XCTAssertNil(ImageTools.stitch(a,a))
+        XCTAssertNil(ImageTools.stitch(b,a))
+    }
+
+    func testMaskPrecedenceAndTools() throws {
+        let image = render(600,200) {
+            NSColor.white.setFill()
+            CGRect(x:0,y:0,width:600,height:200).fill()
+        }
+        var number = Mark(kind:.number, a:Point(300,90), b:Point(300,90))
+        number.label = "1"
+        var label = Mark(kind:.text, a:Point(350,80), b:Point(350,80))
+        label.label = "QuickShot"
+        let marks = [Mark(kind:.mask,a:Point(10,10),b:Point(70,70)),
+                     Mark(kind:.pixelate,a:Point(20,20),b:Point(120,120)),
+                     Mark(kind:.blur,a:Point(30,30),b:Point(200,150)), number, label]
+        let output = try XCTUnwrap(Screenshot.compose(image,area:Box(0,0,600,200),marks:marks,scale:1))
+        XCTAssertEqual(pixel(output,50,50),[12,17,23])
+        XCTAssertLessThan(pixel(output,288,90)[1],150)
+        try Screenshot.png(output,scale:1)?.write(to:folder.appendingPathComponent("new-tools.png"))
+    }
+
+    func testVisionText() throws {
+        let image = render(700,140) {
+            NSColor.white.setFill()
+            CGRect(x:0,y:0,width:700,height:140).fill()
+            ("QuickShot 2026" as NSString).draw(at:CGPoint(x:30,y:30),withAttributes:[.font:NSFont.systemFont(ofSize:54),.foregroundColor:NSColor.black])
+        }
+        let text = try ImageTools.read(image,language:"en")
+        XCTAssertTrue(text.contains("2026"),text)
+    }
+
     private func needScreen() throws {
         try XCTSkipUnless(CGPreflightScreenCaptureAccess(), "Screen recording permission is not granted here")
     }
