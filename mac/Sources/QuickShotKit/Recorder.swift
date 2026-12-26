@@ -418,37 +418,25 @@ public final class Recorder: NSObject, @unchecked Sendable {
         if videoBacklog.isEmpty && videoInput?.isReadyForMoreMediaData == true {
             try submit(buffer, frame)
         } else {
-            // The software encoder sometimes needs a second to start. Never
-            // hold the stream's surface pool hostage while waiting for it.
-            guard videoBacklog.count < 45,
-                  queuedBytes + CVPixelBufferGetDataSize(buffer) <= 64 * 1024 * 1024,
-                  let saved = Self.snapshot(buffer) else { return false }
-            queuedBytes += CVPixelBufferGetDataSize(saved)
-            videoBacklog.append((frame,saved))
+            // Keep the original ScreenCaptureKit buffer format for every
+            // submission. On a static screen many ticks share one surface.
+            // Reserve four of the six stream surfaces for incoming updates.
+            guard videoBacklog.count < 45 else { return false }
+            if !videoBacklog.contains(where: { $0.1 === buffer }) {
+                let distinct = Set(videoBacklog.map { ObjectIdentifier($0.1) })
+                guard distinct.count < 2,
+                      queuedBytes + CVPixelBufferGetDataSize(buffer) <= 64 * 1024 * 1024 else { return false }
+                queuedBytes += CVPixelBufferGetDataSize(buffer)
+            }
+            videoBacklog.append((frame,buffer))
         }
         return true
-    }
-
-    private static func snapshot(_ source: CVPixelBuffer) -> CVPixelBuffer? {
-        let w = CVPixelBufferGetWidth(source), h = CVPixelBufferGetHeight(source)
-        guard CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_32BGRA else { return nil }
-        var result: CVPixelBuffer?
-        guard CVPixelBufferCreate(nil,w,h,kCVPixelFormatType_32BGRA,nil,&result) == kCVReturnSuccess,
-              let result, CVPixelBufferLockBaseAddress(source,.readOnly) == kCVReturnSuccess else { return nil }
-        defer { CVPixelBufferUnlockBaseAddress(source,.readOnly) }
-        guard CVPixelBufferLockBaseAddress(result,[]) == kCVReturnSuccess else { return nil }
-        defer { CVPixelBufferUnlockBaseAddress(result,[]) }
-        guard let src = CVPixelBufferGetBaseAddress(source), let dst = CVPixelBufferGetBaseAddress(result) else { return nil }
-        let from = CVPixelBufferGetBytesPerRow(source), to = CVPixelBufferGetBytesPerRow(result)
-        for y in 0..<h { memcpy(dst.advanced(by:y*to),src.advanced(by:y*from),w*4) }
-        CVBufferPropagateAttachments(source,result)
-        return result
     }
 
     private func drainVideo() throws {
         while let (frame, image) = videoBacklog.first, videoInput?.isReadyForMoreMediaData == true {
             try submit(image,frame)
-            queuedBytes -= CVPixelBufferGetDataSize(image)
+            if !videoBacklog.dropFirst().contains(where: { $0.1 === image }) { queuedBytes -= CVPixelBufferGetDataSize(image) }
             videoBacklog.removeFirst()
         }
     }
