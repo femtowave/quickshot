@@ -16,6 +16,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var barTimer: Timer?
     private var screens: [CGRect] = []
     private var captures = 0
+    private var lastFile: URL?
+    private var strip: (image: CGImage, id: CGDirectDisplayID, area: Box, scale: CGFloat)?
+    private let pins = NSHashTable<PinnedImage>.strongObjects()
+    private var delayTask: Task<Void, Never>?
 
     private var binding: Int?
     private var sound = Sound.silent
@@ -79,7 +83,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         // This also fires when only the Dock or menu bar changes.
         let now = NSScreen.screens.map(\.frame)
         guard now != screens else { return }
-        screens = now
+        screens = now; strip = nil
         if mode == .selecting { dismiss() } else if mode == .recording { recorder?.interrupt(UI.displaysChanged); stop() }
     }
     @objc private func housekeeping() {
@@ -120,6 +124,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     // MARK: Selecting
 
     private func trigger() {
+        guard NSApp.modalWindow == nil else { return }
         switch mode {
         case .ready: begin()
         case .selecting: dismiss()
@@ -166,8 +171,22 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
                 warn(UI.noDesktop)
                 return
             }
+            if let previous = strip {
+                mode = .ready
+                guard let image = images[previous.id]?.cropping(to: previous.area.cgRect),
+                      let joined = ImageTools.stitch(previous.image, image) else {
+                    warn(UI.pick("No unique overlap. Page skipped.", "無法對齊，已略過這一頁。", "无法对齐，已跳过这一页。"))
+                    scrollPrompt(); return
+                }
+                strip = (joined,previous.id,previous.area,previous.scale)
+                scrollPrompt(); return
+            }
             session.perform = { [weak self] command in
                 switch command {
+                case .ocr: self?.recognize()
+                case .pin: self?.pin()
+                case .folder: self?.chooseFolderItem()
+                case .scroll: self?.scrollStart()
                 case .copy: self?.picture(toClipboard: true)
                 case .save: self?.picture(toClipboard: false)
                 case .record: self?.record()
@@ -180,35 +199,109 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
     }
     private func dismiss() {
+        delayTask?.cancel(); delayTask = nil
+        if let session { sound = session.sound }
         session?.close()
         session = nil
         if mode == .selecting { mode = .ready }
     }
 
+    private func selectedImage(_ s: SelectionSession) -> CGImage? {
+        let d = s.current
+        guard d.selection.valid else { return nil }
+        return Screenshot.compose(d.image, area: d.selection.r, marks: s.marks, scale: d.scale)
+    }
+    private func pin() {
+        guard let session, let image = selectedImage(session) else { return }
+        let d = session.current, scale = d.scale, r = d.selection.r, screen = d.screen.frame
+        let rect = CGRect(x: screen.minX + CGFloat(r.left)/scale, y: screen.maxY - CGFloat(r.bottom)/scale,
+                          width: CGFloat(r.width)/scale, height: CGFloat(r.height)/scale)
+        let pin = PinnedImage(image: image, frame: rect)
+        pins.add(pin)
+        NotificationCenter.default.addObserver(self, selector: #selector(pinClosed(_:)), name: NSWindow.willCloseNotification, object: pin)
+        session.remember(); dismiss()
+        pin.makeKeyAndOrderFront(nil)
+    }
+    @objc private func pinClosed(_ event: Notification) {
+        if let pin = event.object as? PinnedImage {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: pin)
+            pins.remove(pin)
+        }
+    }
+    private func recognize() {
+        guard let session, let image = selectedImage(session) else { return }
+        let lang = UI.current.tag
+        session.busy = true
+        Task {
+            let value = await Task.detached { try? ImageTools.read(image, language: lang) }.value
+            guard self.session === session else { return }
+            session.busy = false
+            guard let value, !value.isEmpty else { warn(UI.pick("No text found","未辨識到文字","未识别到文字")); return }
+            session.hide()
+            let result = Entry.ask(UI.pick("OCR · Review text","OCR · 確認辨識文字","OCR · 确认识别文字"), value: value, multiline: true)
+            guard self.session === session else { return }
+            guard let result else { session.show(); return }
+            let board = NSPasteboard.general
+            board.clearContents()
+            guard board.setString(result, forType: .string) else { warn(UI.clipboardBusy); return }
+            pending = nil; session.remember(); dismiss()
+            toast.show(UI.copied, UI.pasteHint)
+        }
+    }
+    private func scrollStart() {
+        guard let session, session.current.selection.valid else { return }
+        guard session.marks.isEmpty else { warn(UI.pick("Remove marks first","請先清除標記","请先清除标记")); return }
+        let d = session.current, r = d.selection.r
+        guard r.height >= 32, r.width * r.height <= 32_000_000, let first = selectedImage(session) else { warn(UI.areaLimit); return }
+        strip = (first,d.id,r,d.scale)
+        session.remember(); dismiss(); scrollPrompt()
+    }
+    private func scrollPrompt() {
+        guard let current = strip else { return }
+        let alert = NSAlert()
+        alert.messageText = "\(current.image.width) × \(current.image.height)"
+        alert.informativeText = UI.pick("Scroll half a page down, then press the capture shortcut.","往下捲動半頁後再按擷取快捷鍵。","向下滚动半页后再按截图快捷键。") + " " + keyName
+        alert.addButton(withTitle: UI.pick("Continue","繼續","继续"))
+        alert.addButton(withTitle: UI.snap)
+        alert.addButton(withTitle: UI.pick("Discard","捨棄","丢弃"))
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: break
+        case .alertSecondButtonReturn:
+            if let png = Screenshot.png(current.image, scale: current.scale), copyPNG(png) { strip = nil }
+        default: strip = nil
+        }
+    }
     private func picture(toClipboard: Bool) {
         guard mode == .selecting, let session, session.current.selection.valid else { return }
         let display = session.current
         guard let image = Screenshot.compose(display.image, area: display.selection.r, marks: session.marks, scale: display.scale),
               let png = Screenshot.png(image, scale: display.scale) else { warn(UI.noArea); return }
+        session.remember()
         if !toClipboard {
             if savePNG(png) { dismiss() }
             return
         }
+        _ = copyPNG(png)
+    }
+    @discardableResult private func copyPNG(_ png: Data) -> Bool {
         // Never fall back to writing a file. Keep the selection on failure.
         let board = NSPasteboard.general
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
         if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
         board.clearContents()
-        guard board.writeObjects([item]) else { warn(UI.clipboardBusy); return }
+        guard board.writeObjects([item]) else { warn(UI.clipboardBusy); return false }
         pending = (png, board.changeCount)
         dismiss()
         toast.show(UI.copied, UI.pasteHint)
+        return true
     }
     @discardableResult private func savePNG(_ png: Data) -> Bool {
         do {
             let file = try CaptureFiles.newFile(movie: false)
             try png.write(to: file, options: .withoutOverwriting)
+            lastFile = file
             toast.show(UI.saved, file.path)
             return true
         } catch {
@@ -219,10 +312,23 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     // MARK: Recording
 
-    private func record() {
+    private func record(afterDelay: Bool = false) {
         guard mode == .selecting, let session, session.current.selection.valid else { return }
         let display = session.current, area = display.selection.r
-        if !session.marks.isEmpty { warn(UI.marksWarning); return }
+        sound = session.sound
+        if !session.marks.isEmpty {
+            session.hide()
+            let alert = NSAlert()
+            alert.messageText = UI.pick("Clear marks and record without masks?", "清除全部標記並錄影？影片不含遮罩。","清除全部标记并录像？视频不含遮罩。")
+            alert.addButton(withTitle: UI.pick("Cancel","取消","取消"))
+            alert.addButton(withTitle: UI.record)
+            NSApp.activate(ignoringOtherApps: true)
+            let answer = alert.runModal()
+            guard self.session === session else { return }
+            session.show()
+            guard answer == .alertSecondButtonReturn else { return }
+            session.clearMarks()
+        }
         guard RecordingArea.allowed(area) else { warn(UI.areaLimit); return }
         if sound.usesMicrophone, AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
             dismiss()
@@ -233,8 +339,27 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         do {
             file = try CaptureFiles.newFile(movie: true)
             try CaptureFiles.checkWritable(file.deletingLastPathComponent())
-        } catch { warn(UI.initFailed, error.localizedDescription); return }
+        } catch {
+            warn(UI.unwritable, error.localizedDescription)
+            if self.session === session { chooseFolderItem() }
+            return
+        }
         if CaptureFiles.isAlmostFull(file) { warn(UI.diskLow); return }
+        if SelectionSession.delay && !afterDelay {
+            delayTask?.cancel()
+            session.countdown = 3
+            delayTask = Task { [weak self, weak session] in
+                for n in [2,1,0] {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let session, self?.session === session, session.countdown > 0 else { return }
+                    session.countdown = n
+                }
+                self?.delayTask = nil
+                self?.record(afterDelay:true)
+            }
+            return
+        }
+        session.remember()
         dismiss()
 
         let scale = display.scale, frame = display.screen.frame
@@ -244,9 +369,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         let origin = CGPoint(x: frame.minX + CGFloat(corner.x) / scale,
                              y: frame.maxY - CGFloat(corner.y) / scale - CGFloat(Painter.barSize.height))
         bar = RecordingBar(origin: origin, pause: { [weak self] in self?.togglePause() }, stop: { [weak self] in self?.stop() })
-        let recorder = Recorder(.init(
+        var request = Recorder.Request(
             display: display.id, area: RecordingArea.even(area, screenWidth: display.image.width, screenHeight: display.image.height),
-            scale: scale, cursor: withCursor, sound: sound, file: file))
+            scale: scale, cursor: withCursor, sound: sound, file: file)
+        request.clicks = SelectionSession.clicks
+        let recorder = Recorder(request)
         self.recorder = recorder
         mode = .recording
         if !hotKeys.register(.pause, id: HotKeys.pause) { toast.show(UI.pauseBusy, UI.pauseHint) }
@@ -258,6 +385,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     @objc private func updateBar() {
         guard let recorder, let bar else { return }
         let ms = recorder.milliseconds
+        let (peak, minutes) = recorder.meter(); bar.meter(peak, minutes)
         if mode == .finishing { bar.state = .saving(ms: ms) }
         else if !recorder.ready { bar.state = .starting }
         else { bar.state = recorder.paused ? .paused(ms: ms) : .running(ms: ms) }
@@ -286,6 +414,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
             NSApp.reply(toApplicationShouldTerminate: true)
             return
         }
+        if case .saved = outcome { lastFile = file }
         switch outcome {
         case .canceled: toast.show(UI.canceled, UI.noFrames)
         case .saved(_, let reason?): toast.show(UI.interrupted, "\(reason)\n\(file.path)")
@@ -318,6 +447,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         menu.addItem(.separator())
         if ready, let pending, NSPasteboard.general.changeCount == pending.change {
             add(menu, UI.saveLast, #selector(saveLastItem))
+        }
+        if strip != nil { add(menu,UI.pick("Discard scroll capture","捨棄長截圖","丢弃长截图"),#selector(discardStrip)) }
+        if lastFile != nil {
+            add(menu,UI.pick("Open last file","開啟上次檔案","打开上次文件"),#selector(openLast(_:)))
+            add(menu,UI.pick("Show in Finder","在 Finder 顯示","在 Finder 显示"),#selector(openLast(_:)),tag:1)
         }
         add(menu, UI.chooseFolder, #selector(chooseFolderItem), enabled: ready)
         add(menu, UI.openPictures, #selector(openFolderItem), tag: 0)
@@ -358,8 +492,16 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
         guard mode == .ready, let shot = pending else { return }
         if NSPasteboard.general.changeCount != shot.change || savePNG(shot.png) { pending = nil }
     }
+    @objc private func discardStrip() { strip = nil }
+    @objc private func openLast(_ item: NSMenuItem) {
+        guard let file = lastFile else { return }
+        if item.tag == 1 { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        else { NSWorkspace.shared.open(file) }
+    }
     @objc private func chooseFolderItem() {
-        guard mode == .ready else { return }
+        guard mode == .ready || mode == .selecting else { return }
+        session?.hide()
+        defer { session?.show() }
         let picker = NSOpenPanel()
         picker.canChooseFiles = false
         picker.canChooseDirectories = true

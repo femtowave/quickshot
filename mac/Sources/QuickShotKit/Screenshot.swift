@@ -44,7 +44,7 @@ public enum Screenshot {
         ctx.translateBy(x: CGFloat(-area.left), y: CGFloat(-area.top))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        Painter(scale: scale).marks(marks, in: area)
+        Painter(scale: scale).marks(marks, in: area, source: image)
         NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
     }

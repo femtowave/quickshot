@@ -16,6 +16,9 @@ final class RecordingBar {
         panel.contentView = view
         panel.orderFrontRegardless()
     }
+    func meter(_ peak: Float, _ minutes: Int?) {
+        view.peak = peak; view.minutes = minutes; view.needsDisplay = true
+    }
     var state: Painter.BarState {
         get { view.state }
         set { if view.state != newValue { view.state = newValue; view.needsDisplay = true } }
@@ -37,12 +40,13 @@ private func floatingPanel(_ frame: CGRect) -> NSPanel {
 }
 
 private final class BarView: NSView {
+    var peak: Float = 0, minutes: Int?
     var state = Painter.BarState.starting
     var pause: (() -> Void)?, stop: (() -> Void)?
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func draw(_ dirtyRect: NSRect) { Painter(scale: 1).recordingBar(state) }
+    override func draw(_ dirtyRect: NSRect) { Painter(scale: 1).recordingBar(state, peak: peak, minutes: minutes) }
 
     override func mouseDown(with event: NSEvent) {
         let x = Int(convert(event.locationInWindow, from: nil).x)

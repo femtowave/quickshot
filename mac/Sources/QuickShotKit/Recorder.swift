@@ -12,6 +12,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
         /// Physical pixels from the display's top-left corner, with even sides.
         public var area: Box
         public var scale: CGFloat
+        public var clicks = false
         public var cursor: Bool
         public var sound: Sound
         public var file: URL
@@ -65,6 +66,11 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
     // MARK: Control, from any thread
 
+    private var peak: Float = 0
+    private var minutes: Int?
+    func meter() -> (Float, Int?) {
+        lock.withLock { defer { peak = 0 }; return (peak, minutes) }
+    }
     public var ready: Bool { lock.withLock { isReady } }
     public var milliseconds: Int { lock.withLock { elapsedMs } }
     public var paused: Bool {
@@ -221,6 +227,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(Self.fps))
         config.queueDepth = 6
         config.showsCursor = request.cursor
+        if #available(macOS 15, *) { config.showMouseClicks = request.clicks }
         if request.sound.usesSystem {
             config.capturesAudio = true
             config.excludesCurrentProcessAudio = true
@@ -352,6 +359,12 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 if frame - lastWritten > Self.fps * 10 { throw CaptureError(message: "The video encoder stopped responding") }
                 if frame / Self.fps != checkedSecond {
                     checkedSecond = frame / Self.fps
+                    let folder = request.file.deletingLastPathComponent()
+                    if let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]), let free = values.volumeAvailableCapacity {
+                        let rate = min(max(request.size.width * request.size.height * 5, 1_000_000), 32_000_000)
+                        let remaining = max(0, free - 300_000_000) / ((rate + 160_000) / 8) / 60
+                        lock.withLock { minutes = remaining }
+                    }
                     if CaptureFiles.isAlmostFull(request.file) { interrupt(UI.diskLow) }
                 }
             }
@@ -428,6 +441,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
         guard audioInput != nil else { return }
         let start = mixer.written
         let samples = mixer.take(until: frame)
+        let high = samples.reduce(Float.zero) { max($0, abs($1)) }
+        lock.withLock { peak = max(peak, high) }
         if !samples.isEmpty { audioBacklog.append(try soundBuffer(samples, at: start)) }
         try flushSound()
     }
