@@ -49,7 +49,8 @@ int main(){
     GdiplusStartupInput input;ULONG_PTR token;GdiplusStartup(&token,&input,nullptr);
     MFStartup(MF_VERSION);
     captureDirectory=(fs::current_path()/L"recordings").wstring();
-    fs::remove_all(captureDirectory);fs::create_directory(captureDirectory);
+    captureDirectory+=L"-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+    if(!fs::create_directory(captureDirectory))return 1;
     WNDCLASSW wc={};wc.lpfnWndProc=procedure;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=ClassName;
     RegisterClassW(&wc);
     wnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,ClassName,L"QuickShot",WS_POPUP,0,0,1,1,nullptr,nullptr,wc.hInstance,nullptr);
@@ -79,7 +80,7 @@ int main(){
     fullDisk=true;pump(10000,true);
     expect(mode==Ready && warnings==0 && rec.early && seconds(rec.result)>0.5,"A disk that fills up stops and saves the recording");
     startRecording();
-    expect(mode==Ready && warnings==1,"A full disk is reported before recording");
+    expect(mode==Select && sel.valid() && warnings==1,"A full disk preserves the selection and reports a warning");dismiss();
     fullDisk=false;warnings=0;
     startRecording();pump(1000);
     failGrab=true;pump(10000,true);failGrab=false;
@@ -106,6 +107,40 @@ int main(){
     expect(mode==Ready,"The shortcut waits while a dialog is open");
     EnableWindow(wnd,TRUE);
 
+    // Exercise the real dialog controls without using the user's clipboard.
+    begin();sel.r=box(40,40,640,360);
+    auto fill=[](HWND,UINT,UINT_PTR timer,DWORD){
+        auto dialog=GetActiveWindow();
+        if(dialog && GetDlgItem(dialog,10)){
+            KillTimer(nullptr,timer);
+            SetDlgItemTextW(dialog,10,penMode==5?L"標註 123":L"512 x 280");
+            PostMessageW(dialog,WM_COMMAND,IDOK,0);
+        }
+    };
+    SetTimer(nullptr,0,100,fill);
+    exactSize();
+    expect(width(sel.r)==512 && height(sel.r)==280,"Exact size dialog");
+    penMode=5;SetTimer(nullptr,0,100,fill);placeLabel({80,80});
+    expect(marks.size()==1 && marks[0].text==L"標註 123","Unicode label");
+    Input review{L"OCR",L"Review",false,true};SetTimer(nullptr,0,100,fill);
+    expect(prompt(review) && review.value==L"標註 123","OCR review dialog edits text");
+    picture(Output::Pin);
+    auto pin=FindWindowW(L"QuickShot.Pin",nullptr);
+    expect(mode==Ready && pin && IsWindowVisible(pin),"Pinned image is visible");
+    if(pin){
+        RECT before,after;GetWindowRect(pin,&before);
+        SendMessageW(pin,WM_MOUSEWHEEL,MAKEWPARAM(0,120),0);
+        GetWindowRect(pin,&after);
+        expect(width(after)>width(before),"Wheel zoom");
+        SendMessageW(pin,WM_RBUTTONUP,0,0);
+        expect(!IsWindow(pin),"Pin closed");
+    }
+    delayed=true;begin();sel.r=box(40,40,640,360);
+    record();expect(countdown==3 && mode==Select,"Delayed start armed");
+    pump(3450);expect(mode==Record && !countdown,"Delayed start fired");
+    pump(500);stop();pump(10000,true);delayed=false;
+    expect(mode==Ready && seconds(rec.result)>0,"Delayed start video");
+
     // Windows ends the process right after this message returns.
     startRecording();pump(1000);
     SendMessageW(wnd,WM_ENDSESSION,TRUE,0);
@@ -116,5 +151,10 @@ int main(){
     stop();pump(10000,true);
     DestroyWindow(wnd);
     MFShutdown();GdiplusShutdown(token);
+    for(auto& item:fs::directory_iterator(captureDirectory)){
+        if(item.path().extension()==L".mp4")fs::remove(item.path());
+    }
+    fs::remove(captureDirectory);
     return failures!=0;
 }
+

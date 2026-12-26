@@ -1,4 +1,6 @@
-# QuickShot
+# QuickShot 2.2.0 · Windows preview
+
+[New shortcuts and limitations](QuickStart.md) · Local build based on 7c30c5f. The public release link below points to the upstream release.
 
 A free Windows screen capture tool from [FemtoWave](https://github.com/femtowave). Press **Alt + S**, drag a rectangle, then press **Enter** to copy without saving a file or **R** to start recording. Press the same capture shortcut to finish the MP4.
 
@@ -40,7 +42,7 @@ Choose a capture folder from the tray menu to save both PNG screenshots and MP4 
 
 Recording starts with sound off at each launch. Before recording, open the tray menu **Audio** and select **Silent**, **System audio**, **Microphone** or **System + mic**. An enabled source remains selected until changed or the app exits. Check which devices are the Windows defaults. The cursor is included by default.
 
-Marks appear in PNG files only. QuickShot blocks recording until you undo all marks. Anything visible inside the live region, including notifications, may appear in the video. Do not rely on the selection overlay to hide content.
+Annotations apply to still images. Recording asks before clearing marks. Anything visible inside the live region, including notifications, may appear in the video. Do not rely on the selection overlay to hide content.
 
 The encoder targets 30 fps H.264 MP4 with optional 48 kHz stereo AAC. Throughput depends on the PC. Each side must be between 32 and 4096 pixels, with at most 4096 × 2160 encoded pixels. Odd dimensions are padded to even sizes. Some encoders have lower limits. Protected video, secure desktops and some full-screen apps may not capture correctly. The PC and display stay awake while recording. Signing out finishes the current recording first, but stop it yourself before a shutdown when you can.
 
@@ -68,7 +70,7 @@ Fork the project, make your change on a branch and open a pull request. Describe
 
 右鍵點系統匣圖示，可以選擇快捷鍵、錄音來源及是否錄製滑鼠。每次啟動預設無聲。若 Alt + S 已被占用，先試 **Ctrl + Alt + S**，或看系統匣圖示提示。原快捷鍵可用後，程式會在待命時自動切回。
 
-截圖工具列可畫箭頭、方框或遮蓋內容。再按一次同一工具即可結束繪圖。**Ctrl + Z** 復原上一步。標記只適用於截圖，錄影前必須先復原所有標記。
+截圖工具列可畫箭頭、方框或遮蓋內容。再按一次同一工具即可結束繪圖。**Ctrl + Z** 復原上一步。標記只適用於截圖，錄影前會詢問是否清除所有標記。
 
 個人和公司都可免費使用、修改與再發行。歡迎從自己的 fork 提出 PR，由 **@femtowave** 審查後再決定是否合併。
 

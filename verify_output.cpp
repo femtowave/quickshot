@@ -136,6 +136,53 @@ int main(){
     assert(files==1 && originalLookups==fake::lookups);
     assert(fs::path(filename(true)).parent_path()==custom && originalLookups==fake::lookups);fs::remove(custom);
     puts("Custom Unicode PNG directory, write probe cleanup and no autosave OK");
+    selectSample();
+    press('R');
+    assert(mode==Select && marks.size()==1);
+    press(VK_DELETE);assert(marks.empty());
+    fake::warnings=0;
+    press('R');assert(mode==Select && fake::warnings==1);
+    assert(fs::create_directory(custom));
+    delayed=true;press('R');assert(countdown==3 && mode==Select);
+    press(VK_ESCAPE);assert(countdown==0 && mode==Select);
+    delayed=false;
+    remember();RECT savedArea=sel.r;sel.r={};press(VK_F2);assert(EqualRect(&savedArea,&sel.r));
+    press('N');
+    procedure(wnd,WM_LBUTTONDOWN,0,MAKELPARAM(220,144));
+    procedure(wnd,WM_LBUTTONDOWN,0,MAKELPARAM(295,144));
+    assert(marks.size()==2 && marks[1].text==L"2");
+    press('Z',VK_CONTROL);assert(marks.size()==1);
+    press(VK_DELETE);assert(marks.empty() && penMode==0);
+    auto bar=tool();
+    auto badges=layoutBadges(sel.r,monitor({sel.r.right-1,sel.r.bottom-1}),monitor({sel.r.left,sel.r.top}),bar);
+    assert(action({badges.audio.left+1,badges.audio.top+1})==9);
+    for(int i=0;i<5;i++){
+        RECT button=extraButton(bar,badges,i);
+        assert(action({button.left+1,button.top+1})==11+i);
+    }
+    marks={{3,{110,80},{150,120}},{7,{110,80},{180,130}},{8,{110,80},{170,130}},{5,{185,82},{185,82},RGB(10,10,10),6,L"QuickShot 2026"}};
+    press(VK_RETURN);assertImage();
+    puts("Folder loss, recording confirmation, countdown, recall, badge hits, numbering and mask precedence OK");
+    Surface a,b;a.init(80,80);b.init(80,80);
+    for(int y=0;y<80;y++){
+        memset(a.pixels+y*320,y,320);memset(b.pixels+y*320,y+30,320);
+    }
+    assert(overlapRows(a,b)==50 && overlapRows(a,a)==0);
+    memset(b.pixels,0,80*320);assert(overlapRows(a,b)==0);
+    puts("Scroll overlap, duplicate and mismatch checks OK");
+
+    std::thread worker([]{
+        try{
+            auto text=recognize(pending->pixels,pending->w,pending->h,L"en-US");
+            printf("OCR word found: %d\n",int(text.find(L"QuickShot")!=wstring::npos));
+            printf("OCR digits found: %d\n",int(text.find(L"2026")!=wstring::npos));
+        }catch(...){puts("OCR unavailable");}
+    });worker.join();
+    pending.reset();fs::remove(custom);
+
+
     fake::empty();fs::remove(fake::root);
     DestroyWindow(wnd);GdiplusShutdown(token);
 }
+
+

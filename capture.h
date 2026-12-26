@@ -293,6 +293,8 @@ struct Recording {
     std::thread worker;
     wstring result;
     bool videoInputUnsupported=false;
+    std::atomic<int> level{0},minutes{-1};
+    bool clicks=false;
     std::atomic<bool> completed{false},early{false};
     // Leave room to finish the file and for Windows itself.
     static bool almostFull(const wstring& file){
@@ -316,7 +318,11 @@ struct Recording {
                 // Sleep would end a long recording. The state ends with this thread.
                 SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED);
                 Surface frame;frame.init((width(area)+1)&~1,(height(area)+1)&~1);
-                Sound sound;sound.open(soundMode);
+                Sound sound;sound.level=&level;sound.open(soundMode);
+                unsigned lastCheck=~0u;
+                ULONGLONG ringUntil=0;
+                POINT click{};
+                bool held=false;
                 // The UI reads this flag only after both worker threads have joined.
                 Pipeline pipe(tmp,frame.w,frame.h,soundMode!=0,&videoInputUnsupported,&completed);made=true;
                 DwmFlush();
@@ -339,10 +345,33 @@ struct Recording {
                     auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-origin).count();
                     auto n=std::max(frames.next,us*Encoder::fps/1000000);
                     bool capture=pipe.available();
-                    if(capture)frame.grab(area,cursor);
+                    if(capture){
+                        frame.grab(area,cursor);
+                        if(clicks){
+                            bool down=(GetAsyncKeyState(VK_LBUTTON)&0x8000)||(GetAsyncKeyState(VK_RBUTTON)&0x8000);
+                            auto now=GetTickCount64();
+                            if(down && !held && GetCursorPos(&click) && PtInRect(&area,click))ringUntil=now+350;
+                            held=down;
+                            if(now<ringUntil){
+                                Gdiplus::Graphics graphics(frame.dc);
+                                graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                                Gdiplus::Pen ring(Gdiplus::Color(240,255,175,35),4);
+                                int radius=12+int(350-(ringUntil-now))/20;
+                                graphics.DrawEllipse(&ring,int(click.x-area.left)-radius,int(click.y-area.top)-radius,2*radius,2*radius);
+                            }
+                        }
+                    }
                     dropped+=unsigned(n-frames.next)+(capture?0u:1u);
                     frames.tick(n,capture);wrote|=capture;
-                    if(n/Encoder::fps!=ms/1000 && almostFull(file)){early=true;stop=true;}
+                    if(lastCheck!=unsigned(n/Encoder::fps)){
+                        lastCheck=unsigned(n/Encoder::fps);
+                        ULARGE_INTEGER freeBytes;
+                        if(GetDiskFreeSpaceExW(fs::path(file).parent_path().c_str(),&freeBytes,nullptr,nullptr)){
+                            auto rate=std::clamp(frame.w*frame.h*5,1000000,32000000)+(soundMode?192000:0);
+                            minutes=int(std::min(99999ULL,(std::max(freeBytes.QuadPart,300000000ULL)-300000000ULL)*8/rate/60));
+                        }
+                        if(almostFull(file)){early=true;stop=true;}
+                    }
                     ms=unsigned(n*1000/Encoder::fps);
                     timer.wait(origin+std::chrono::microseconds((frames.next*1000000+Encoder::fps-1)/Encoder::fps));
                 }
