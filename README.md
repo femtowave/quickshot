@@ -1,14 +1,14 @@
-# QuickShot 2.2.0 · Windows preview
+# QuickShot 2.2.0 for Windows and macOS
 
-[New shortcuts and limitations](QuickStart.md) · Local build based on 7c30c5f. The public release link below points to the upstream release.
+[Download QuickShot](https://github.com/femtowave/quickshot/releases/latest) · [Windows shortcuts](QuickStart.md) · [macOS installation and shortcuts](mac/README.md)
 
-A free Windows screen capture tool from [FemtoWave](https://github.com/femtowave). Press **Alt + S**, drag a rectangle, then press **Enter** to copy without saving a file or **R** to start recording. Press the same capture shortcut to finish the MP4.
+A free screen capture and recording tool from [FemtoWave](https://github.com/femtowave). Press **Alt + S** on Windows or **⌥S** on macOS, drag a rectangle, then press **Enter** to copy without saving a file or **R** to start recording. Press the same capture shortcut to finish the MP4.
 
-[Download for Windows x64](https://github.com/femtowave/quickshot/releases/latest) · [macOS version](mac/README.md) · [Report a problem](https://github.com/femtowave/quickshot/issues) · [繁體中文](#繁體中文)
+[Report a problem](https://github.com/femtowave/quickshot/issues) · [繁體中文](#繁體中文)
 
 ![QuickShot selecting a chart and adding an arrow](preview.png)
 
-## Get started
+## Get started on Windows
 
 - Run **QuickShotSetup.exe** and select **English**, **繁體中文** or **简体中文** for a per-user installation with a Start menu shortcut and automatic launch at sign-in. For a portable copy, extract the Windows ZIP and open **QuickShot.exe**.
 - Run one copy at a time. Before switching versions, right-click the tray icon and choose **Exit QuickShot**.

@@ -1,6 +1,6 @@
-# QuickShot 2.2.0 · Windows x64 預覽版
+# QuickShot 2.2.0 · Windows x64
 
-先從系統匣結束舊版 QuickShot，再解壓縮執行 QuickShot.exe。安裝版會為目前 Windows 帳戶安裝並設定登入時啟動。這是以 7c30c5f 製作的本機版本，未簽章，沒有上傳到 GitHub。
+先從系統匣結束舊版 QuickShot，再解壓縮執行 QuickShot.exe。安裝版會為目前 Windows 帳戶安裝並設定登入時啟動。Windows 版未簽章，請從 [GitHub 正式發布頁](https://github.com/femtowave/quickshot/releases/tag/v2.2.0) 下載並核對 SHA-256。
 
 ## 擷取與編輯
 

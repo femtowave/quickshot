@@ -1,4 +1,4 @@
-# QuickShot 2.2.0 for macOS · Preview
+# QuickShot 2.2.0 for macOS
 
 Press **⌥S** to start. **F2** recalls the last area, **W** selects a window and **D** or the size badge sets pixel dimensions. Use **T** for text, **N** for numbers and **Delete** to clear marks. **P** pins a still image. Drag to move, scroll to zoom and right-click to close. **O** runs Apple Vision locally. Review the editable result before copying.
 
@@ -17,7 +17,7 @@ A native Swift version of QuickShot 2 for macOS 14 Sonoma or later, on Apple sil
 
 ## Install
 
-1. Open **QuickShot-macOS.dmg** and drag **QuickShot** to **Applications**.
+1. Open **[QuickShot-2.2.0-macOS-universal.dmg](https://github.com/femtowave/quickshot/releases/download/v2.2.0/QuickShot-2.2.0-macOS-universal.dmg)** and drag **QuickShot** to **Applications**.
 2. The build is not notarized by Apple, so macOS blocks the first launch. Open it once, then choose **System Settings → Privacy & Security → Open Anyway**.
 3. Press **⌥S**. Allow QuickShot under **Privacy & Security → Screen & System Audio Recording**, then quit and reopen it.
 
@@ -63,7 +63,7 @@ The second command creates **build/mac/QuickShot.app** and **QuickShot-macOS.dmg
 
 支援 macOS 14 以上，Apple 晶片與 Intel 皆可。
 
-1. 打開 **QuickShot-macOS.dmg**，把 **QuickShot** 拖到「應用程式」。
+1. 打開 **QuickShot-2.2.0-macOS-universal.dmg**，把 **QuickShot** 拖到「應用程式」。
 2. 這個版本沒有 Apple 公證，第一次開啟會被擋下。請到「系統設定」→「隱私權與安全性」，按「強制打開」。
 3. 按 **⌥S**（Option + S），在「隱私權與安全性」→「螢幕與系統錄音」允許 QuickShot，然後結束並重新開啟。
 
