@@ -16,7 +16,7 @@ final class SelectionSession {
         var box: Box { Box(0, 0, image.width, image.height) }
     }
 
-    enum Command { case copy, save, record, cancel }
+    enum Command { case copy, save, record, cancel, pin, ocr, scroll, folder }
     var perform: ((Command) -> Void)?
 
     private(set) var displays: [Display] = []
@@ -24,7 +24,96 @@ final class SelectionSession {
     private(set) var marks: [Mark] = []
     private var tool: Tool?
     private var drawing = false
-    private let sound: Sound
+    var sound: Sound
+    static var previous: (CGDirectDisplayID, Box)?
+    static var delay = false, clicks = false
+    var countdown = 0 { didSet { refresh() } }
+    var busy = false
+    private var color = Painter.color(255,83,63)
+    private var stroke = 4
+    func remember() { Self.previous = (current.id, current.selection.r) }
+    func clearMarks() { marks.removeAll(); tool = nil; drawing = false; refresh() }
+    private func recall() {
+        guard let (id, r) = Self.previous, let i = displays.firstIndex(where: { $0.id == id }),
+              r.right <= displays[i].box.width, r.bottom <= displays[i].box.height else { NSSound.beep(); return }
+        if i != active { displays[active].selection.clear(); clearMarks(); active = i }
+        displays[i].selection.r = r
+        refresh()
+    }
+    private func size() {
+        let r = current.selection.r
+        hide()
+        defer { if current.view.session != nil { show(); refresh() } }
+        guard let input = Entry.ask(UI.pick("Width x height", "寬 x 高", "宽 x 高"), value: "\(r.width) x \(r.height)") else { return }
+        let values = input.lowercased().split(whereSeparator: { $0 == "x" || $0 == "×" })
+        guard values.count == 2, let w = Int(values[0].trimmingCharacters(in: .whitespaces)),
+              let h = Int(values[1].trimmingCharacters(in: .whitespaces)),
+              w > 0, h > 0, w <= current.image.width, h <= current.image.height else { NSSound.beep(); return }
+        let box = Box(min(r.left,current.image.width-w), min(r.top,current.image.height-h),w,h)
+        displays[active].selection.r = box
+    }
+    private func selectWindow() {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [[String:Any]],
+              let pointer = CGEvent(source:nil)?.location else { return }
+        for window in windows {
+            guard window[kCGWindowOwnerPID as String] as? Int32 != ProcessInfo.processInfo.processIdentifier,
+                  window[kCGWindowLayer as String] as? Int == 0,
+                  let info = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: info), rect.contains(pointer) else { continue }
+            guard let i = displays.firstIndex(where: { CGDisplayBounds($0.id).contains(pointer) }) else { return }
+            let screen = CGDisplayBounds(displays[i].id), scale = displays[i].scale
+            let local = rect.intersection(screen).offsetBy(dx: -screen.minX, dy: -screen.minY)
+            if i != active { displays[active].selection.clear(); clearMarks(); active = i }
+            displays[i].selection.r = Box(Int(local.minX * scale), Int(local.minY * scale), Int(local.width * scale), Int(local.height * scale))
+            refresh(); return
+        }
+    }
+    private func menu(audio: Bool) {
+        let menu = NSMenu()
+        func item(_ name: String, _ id: Int, _ checked: Bool = false) {
+            let option = menu.addItem(withTitle: name, action: #selector(optionChosen(_:)), keyEquivalent: "")
+            option.target = self; option.tag = id; option.state = checked ? .on : .off
+        }
+        if audio {
+            for source in Sound.allCases { item(source.name, 100 + source.rawValue, source == sound) }
+        } else {
+            item(UI.pick("Clear marks  ⌫","清除全部標記  ⌫","清除全部标记  ⌫"),1)
+            item(UI.pick("Pixelate","馬賽克","马赛克"),2,tool == .pixelate)
+            item(UI.pick("Blur","模糊","模糊"),3,tool == .blur)
+            for (i,name) in ["🔴","🟢","🔵","⚪","⚫"].enumerated() { item(name,20+i) }
+            for n in [2,4,6] { item("\(n) px",10+n,stroke == n) }
+            menu.addItem(.separator())
+            item(UI.pick("Size  D","尺寸  D","尺寸  D"),4)
+            item(UI.pick("Previous  F2","上次選區  F2","上次选区  F2"),5)
+            item(UI.pick("3 second countdown","錄影倒數 3 秒","录像倒数 3 秒"),6,Self.delay)
+            if #available(macOS 15, *) { item(UI.pick("Show clicks","顯示點擊","显示点击"),7,Self.clicks) }
+            item(UI.chooseFolder,8)
+            item(UI.pick("Scrolling capture  L","長截圖  L","长截图  L"),9)
+        }
+        let view = current.view
+        let original = current.panel.level
+        current.panel.level = .floating
+        defer { current.panel.level = original }
+        menu.popUp(positioning: nil, at: view.convert(current.panel.mouseLocationOutsideOfEventStream, from: nil), in: view)
+    }
+    @objc private func optionChosen(_ item: NSMenuItem) {
+        switch item.tag {
+        case 1: clearMarks()
+        case 2: choose(.pixelate)
+        case 3: choose(.blur)
+        case 4: size()
+        case 5: recall()
+        case 6: Self.delay.toggle()
+        case 7: Self.clicks.toggle()
+        case 8: perform?(.folder)
+        case 9: perform?(.scroll)
+        case 12,14,16: stroke = item.tag - 10
+        case 20...24: color = [Painter.color(255,83,63),NSColor.systemGreen,.systemBlue,.white,.black][item.tag-20]
+        case 100...103: sound = Sound(rawValue:item.tag-100) ?? .silent
+        default: break
+        }
+        refresh()
+    }
 
     var current: Display { displays[active] }
 
@@ -63,7 +152,7 @@ final class SelectionSession {
         let display = displays[index], here = index == active
         return Painter.Overlay(selection: display.selection, screen: display.box, marks: here ? marks : [],
                                drawing: here && drawing, tool: tool, sound: sound,
-                               pointerHere: here && !displays.contains { $0.selection.valid })
+                               pointerHere: here && !displays.contains { $0.selection.valid }, source: display.image, countdown: here ? countdown : 0)
     }
     func scale(_ index: Int) -> CGFloat { displays[index].scale }
 
@@ -73,11 +162,28 @@ final class SelectionSession {
     private func action(_ index: Int, _ p: Point) -> Action {
         let d = displays[index]
         guard d.selection.valid, d.selection.drag == .idle else { return .none }
-        return Toolbar(selection: d.selection.r, screen: d.box, scale: d.scale).hit(p)
+        let bar = Toolbar(selection: d.selection.r, screen: d.box, scale: d.scale)
+        let b = bar.badges(selection: d.selection.r, screen: d.box)
+        if b.size.contains(p) { return .extra(5) }
+        if b.audio.contains(p) { return .extra(6) }
+        if let i = bar.extras(b.audio).firstIndex(where: { $0.contains(p) }) { return .extra(i) }
+        return bar.hit(p)
     }
 
     func mouseDown(_ index: Int, _ p: Point) {
+        guard !busy, countdown == 0 else { return }
         switch action(index, p) {
+        case .extra(let i):
+            switch i {
+            case 0: choose(.text)
+            case 1: choose(.number)
+            case 2: perform?(.pin)
+            case 3: perform?(.ocr)
+            case 4: menu(audio:false)
+            case 5: size()
+            default: menu(audio:true)
+            }
+            return
         case .copy: perform?(.copy); return
         case .save: perform?(.save); return
         case .record: perform?(.record); return
@@ -86,8 +192,18 @@ final class SelectionSession {
         case .none: break
         }
         if let tool, index == active, current.selection.valid, current.selection.r.contains(p) {
-            marks.append(Mark(kind: tool, a: p, b: p))
-            drawing = true
+            var mark = Mark(kind: tool, a: p, b: p)
+            mark.color = color; mark.stroke = stroke
+            if tool == .text {
+                hide()
+                let value = Entry.ask(UI.pick("Text","輸入文字","输入文字"))
+                guard current.view.session != nil else { return }
+                show()
+                guard let value else { return }
+                mark.label = value
+            } else if tool == .number { mark.label = String(marks.filter { $0.kind == .number }.count + 1) }
+            else { drawing = true }
+            marks.append(mark)
         } else {
             if index != active || current.selection.hit(p, grip(index)) == .new {
                 marks = []
@@ -149,12 +265,16 @@ final class SelectionSession {
     /// Returns false for keys that QuickShot does not use.
     func key(_ event: NSEvent) -> Bool {
         let code = Int(event.keyCode)
+        if countdown > 0 { if code == kVK_Escape { countdown = 0 }; return true }
+        if busy { return true }
         if code == kVK_Escape { perform?(.cancel); return true }
         guard !drawing, current.selection.drag == .idle else { return true }
         let flags = event.modifierFlags
         let command = flags.contains(.command) || flags.contains(.control), shift = flags.contains(.shift)
         let step = shift ? 10 : 1
         switch code {
+        case kVK_Delete, kVK_ForwardDelete: clearMarks()
+        case kVK_F2: recall()
         case kVK_Return, kVK_ANSI_KeypadEnter: perform?(shift ? .save : .copy)
         case kVK_LeftArrow: nudge(-step, 0)
         case kVK_RightArrow: nudge(step, 0)
@@ -166,6 +286,14 @@ final class SelectionSession {
             case ("s", true): perform?(.save)
             case ("c", true): perform?(.copy)
             case ("a", true): selectDisplay()
+            case ("t", false): choose(.text)
+            case ("n", false): choose(.number)
+            case ("w", false): selectWindow()
+            case ("d", false): size()
+            case ("m", false): menu(audio:false)
+            case ("o", false): perform?(.ocr)
+            case ("p", false): perform?(.pin)
+            case ("l", false): perform?(.scroll)
             case ("r", false): perform?(.record)
             default: return false
             }

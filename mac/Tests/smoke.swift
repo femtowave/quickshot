@@ -266,6 +266,31 @@ pause(0.3)
 screenshot("4-copied")
 
 key(1, .maskAlternate)
+check(wait(8) { overlayVisible(pid) }, "Selection reopened")
+pause(0.5)
+key(120) // F2
+key(45) // N
+mouse(.leftMouseDown, 300, 200)
+mouse(.leftMouseUp, 300, 200)
+pause(0.3)
+screenshot("4b-number")
+key(51) // Delete
+key(36)
+check(wait(3) { !overlayVisible(pid) }, "F2 restores selection and Delete clears marks")
+let restored = NSPasteboard.general.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
+check(restored?.pixelsWide == width && restored?.pixelsHigh == height, "Recalled region has original size")
+key(1, .maskAlternate)
+_ = wait(8) { overlayVisible(pid) }
+pause(0.5)
+key(120)
+key(35) // P
+check(wait(3) { !overlayVisible(pid) }, "Pin closes selection")
+pause(0.3)
+screenshot("4c-pin")
+key(53)
+pause(0.3)
+
+key(1, .maskAlternate)
 _ = wait(8) { overlayVisible(pid) }
 pause(0.5)
 drag((200, 150), (900, 400))

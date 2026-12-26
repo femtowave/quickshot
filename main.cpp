@@ -3,6 +3,8 @@
 #include <shellapi.h>
 #include <imm.h>
 #include <memory>
+#include <commdlg.h>
+std::wstring recognize(unsigned char*,int,int,const wchar_t*);
 using namespace Gdiplus;
 
 namespace {
@@ -17,7 +19,7 @@ Selection sel;
 Surface desktop,canvas;
 // Keep only the cropped, annotated image, and only while we own the clipboard.
 std::shared_ptr<Surface> pending;
-enum class Output { Clipboard, File };
+enum class Output { Clipboard, File, Pin, OCR };
 Recording rec;
 enum Mode {Ready,Select,Record,Finishing};
 Mode mode=Ready;
@@ -68,7 +70,10 @@ void setupKey(){
     SetTimer(wnd,2,4000,nullptr);
 }
 
-struct Mark {int kind;POINT a,b;};
+COLORREF tint=RGB(255,83,63);
+int stroke=4;
+struct Mark {int kind;POINT a,b;COLORREF color=RGB(255,83,63);int weight=4;wstring text={};};
+#include "effects.h"
 std::vector<Mark> marks;
 int penMode=0;
 bool drawing=false;
@@ -76,14 +81,36 @@ void drawMarks(Graphics& g,int dx,int dy){
     auto st=g.Save();
     g.TranslateTransform((REAL)dx,(REAL)dy);
     g.SetClip(Rect(sel.r.left,sel.r.top,width(sel.r),height(sel.r)));
-    Pen line(Color(255,83,63),3*scale);
-    Pen arrow(Color(255,83,63),4*scale);
+
     AdjustableArrowCap cap(4,5,true);
-    arrow.SetCustomEndCap(&cap);
+
     SolidBrush black(Color(12,17,23));
-    for(auto &a:marks){
+    // Draw opaque redactions last, even if another effect overlaps them.
+    for(int pass=0;pass<2;pass++)for(auto &a:marks){
+        if((a.kind==3)!=(pass==1))continue;
+        Color c;c.SetFromCOLORREF(a.color);
+        Pen line(c,a.weight*scale),arrow(c,a.weight*scale);
+        arrow.SetCustomEndCap(&cap);
         int x=std::min(a.a.x,a.b.x),y=std::min(a.a.y,a.b.y);
         int w=abs(a.a.x-a.b.x),h=abs(a.a.y-a.b.y);
+        if(a.kind==7 || a.kind==8){
+            try{filterMark(g,x,y,w+1,h+1,a.kind==8);}
+            catch(...){g.FillRectangle(&black,x,y,w+1,h+1);}
+        }
+        if(a.kind==5 || a.kind==6){
+            int size=px(13+2*a.weight),radius=size;
+            SolidBrush fill(c),light(Color(255,255,255)),dark(Color(0,0,0));
+            Font font(ui::current==ui::English?L"Segoe UI":ui::current==ui::Traditional?L"Microsoft JhengHei UI":L"Microsoft YaHei UI",REAL(size),FontStyleBold,UnitPixel);
+            if(a.kind==6){
+                g.FillEllipse(&fill,x-radius,y-radius,2*radius,2*radius);
+                StringFormat fmt;fmt.SetAlignment(StringAlignmentCenter);fmt.SetLineAlignment(StringAlignmentCenter);
+                g.DrawString(a.text.c_str(),-1,&font,PointF(REAL(x),REAL(y)),&fmt,
+                    c.GetR()*3+c.GetG()*6+c.GetB()>1500?&dark:&light);
+            }else{
+                g.DrawString(a.text.c_str(),-1,&font,PointF(REAL(x+1),REAL(y+1)),&dark);
+                g.DrawString(a.text.c_str(),-1,&font,PointF(REAL(x),REAL(y)),&fill);
+            }
+        }
         if(a.kind==1)g.DrawLine(&arrow,int(a.a.x),int(a.a.y),int(a.b.x),int(a.b.y));
         if(a.kind==2)g.DrawRectangle(&line,x,y,w,h);
         if(a.kind==3){g.SetSmoothingMode(SmoothingModeNone);g.FillRectangle(&black,x,y,w+1,h+1);g.SetSmoothingMode(SmoothingModeAntiAlias);}
@@ -243,9 +270,24 @@ ToolbarLayout tool(){
     auto r=sel.r;
     return layoutToolbar(r,monitor({r.right-1,r.bottom-1}),scale);
 }
+RECT extraButton(const ToolbarLayout& t,const CaptureBadges& b,int i){
+    auto r=box(t.bounds.left+t.pixels(150+55*i),b.audio.top,t.pixels(51),height(b.audio));
+    RECT overlap;
+    if(IntersectRect(&overlap,&r,&b.size))return {};
+    return r;
+}
 int action(POINT p){
     if(!sel.valid() || sel.drag!=Selection::Idle)return 0;
-    return tool().hit(p);
+    auto t=tool();
+    if(int a=t.hit(p))return a;
+    auto b=layoutBadges(sel.r,monitor({sel.r.right-1,sel.r.bottom-1}),monitor({sel.r.left,sel.r.top}),t);
+    if(PtInRect(&b.audio,p))return 9;
+    if(PtInRect(&b.size,p))return 10;
+    for(int i=0;i<5;i++){
+        auto btn=extraButton(t,b,i);
+        if(PtInRect(&btn,p))return 11+i;
+    }
+    return 0;
 }
 void rounded(Graphics& g,RECT r,int rad,Color c){
     GraphicsPath b;
@@ -290,7 +332,9 @@ void toolbar(Graphics& g,const ToolbarLayout& layout){
     for(int i=0;i<4;i++){
         RECT btn=tile(355+52*i,48);
         if(hover==i+4 || penMode==i+1)rounded(g,btn,px(8),Color(46,69,88));
-        label(g,btn,names[i],penMode==i+1?mint:white,english?12:14,true,false,layout.zoom);
+        auto color=i==3 && marks.empty()?dim:penMode==i+1?mint:white;
+        label(g,tile(355+52*i,48,7,19),i==0?L"↗":i==1?L"□":i==2?L"■":L"Ctrl+Z",color,i==3?10:15,true,false,layout.zoom);
+        label(g,tile(355+52*i,48,25,21),names[i],color,english?11:13,true,false,layout.zoom);
     }
     if(hover==3)rounded(g,tile(563,42),px(9),Color(52,68,84));
     Pen camera(ink,2*layout.zoom);
@@ -307,6 +351,8 @@ void toolbar(Graphics& g,const ToolbarLayout& layout){
     g.DrawLine(&cross,x+px(578),y+px(22),x+px(590),y+px(34));
     g.DrawLine(&cross,x+px(578),y+px(34),x+px(590),y+px(22));
 }
+extern int countdown;
+extern bool delayed;
 void paintSelection(){
     int w=desktop.w,h=desktop.h;
     BitBlt(canvas.dc,0,0,w,h,desktop.dc,0,0,SRCCOPY);
@@ -348,7 +394,19 @@ void paintSelection(){
     label(g,size,std::to_wstring(width(r))+L" × "+std::to_wstring(height(r))+L" px",mint,14,true,true,layout.zoom);
     if(showTools){
         toolbar(g,layout);
-        if(soundMode){
+        if(countdown){
+            auto center=box((r.left+r.right)/2-px(40),(r.top+r.bottom)/2-px(40),px(80),px(80));
+            panel(g,center);label(g,center,std::to_wstring(countdown),mint,34,true);
+        }
+        const wchar_t* tools[]={ui::current==ui::English?L"Text":L"文字",L"①",ui::current==ui::English?L"Pin":ui::current==ui::Traditional?L"釘選":L"置顶",L"OCR",L"•••"};
+        for(int i=0;i<5;i++){
+            auto btn=extraButton(layout,badges,i);
+            if(IsRectEmpty(&btn))continue;
+            bool active=(i<2 && penMode==i+5) || (i==4 && (penMode>=7 || delayed || rec.clicks));
+            rounded(g,btn,layout.pixels(7),active?mint:ink);
+            label(g,btn,tools[i],active?ink:white,i==1?17:13,true,false,layout.zoom);
+        }
+        {
             rounded(g,badges.audio,layout.pixels(7),ink);
             label(g,badges.audio,wstring(ui::audioBadge())+audioName(soundMode),mint,13,true,false,layout.zoom);
         }
@@ -366,24 +424,36 @@ void paintRecording(){
     wchar_t timing[32];swprintf_s(timing,L"%02u:%02u:%02u",secs/3600,secs/60%60,secs%60);
     SolidBrush dot(paused?dim:red);
     g.FillEllipse(&dot,px(15),px(19),px(10),px(10));
-    label(g,box(px(29),0,px(88),px(48)),timing,white,16,true,true);
+    label(g,box(px(29),0,px(88),px(31)),timing,white,15,true,true);
+    if(rec.minutes>=0)label(g,box(px(9),px(26),px(72),px(18)),L"~"+std::to_wstring(rec.minutes.load())+L" min",dim,11,false,true);
+    if(soundMode){
+        int level=paused?0:rec.level.exchange(0);
+        rounded(g,box(px(82),px(32),px(33),px(6)),px(2),Color(55,74,93));
+        SolidBrush meter(level>30000?red:mint);
+        g.FillRectangle(&meter,px(82),px(32),px(33)*level/32767,px(6));
+    }
     if(mode==Finishing){label(g,box(px(119),0,px(155),px(48)),ui::saving(),dim);return;}
     rounded(g,box(px(122),px(6),px(61),px(36)),px(8),Color(42,61,79));
     label(g,box(px(122),0,px(61),px(48)),paused?ui::resume():ui::pause(),white,ui::current==ui::English?13:14,true);
     rounded(g,box(px(190),px(6),px(82),px(36)),px(8),red);
     label(g,box(px(190),0,px(82),px(48)),ui::stopButton(),ink,14,true);
 }
+extern int countdown;
 void dismiss(){
-    mode=Ready;
+    KillTimer(wnd,3);countdown=0;
+    mode=Ready;drawing=false;sel.drag=Selection::Idle;
     if(GetCapture()==wnd)ReleaseCapture();
     ShowWindow(wnd,SW_HIDE);SetWindowRgn(wnd,nullptr,FALSE);
     SetWindowDisplayAffinity(wnd,WDA_NONE);
     KillTimer(wnd,1); UnregisterHotKey(wnd,PauseId);
     canvas.reset();desktop.reset();
 }
+#include "extras.h"
+#include "tools.h"
+#include "scroll.h"
 void begin(){
     // An open dialog disables this window, so the selection would get no input.
-    if(mode!=Ready || !IsWindowEnabled(wnd))return;
+    if(mode!=Ready || !IsWindowEnabled(wnd) || strip || ocrWorker.joinable())return;
     try{
         desk=box(GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN),
                  GetSystemMetrics(SM_CXVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN));
@@ -400,7 +470,7 @@ void begin(){
 bool savePng(const std::shared_ptr<Surface>& shot){
     try{
         auto name=filename(false);
-        shot->save(name);
+        shot->save(name);lastFile=name;
         notify(ui::saved(),name);
         return true;
     }catch(...){warn(ui::saveFailed());return false;}
@@ -421,30 +491,47 @@ void picture(Output output){
             drawMarks(g,-sel.r.left,-sel.r.top);
         }
         GdiFlush();
+        if(output==Output::OCR){startOcr(shot);return;}
+        if(output==Output::Pin){
+            if(pinShot(shot)){remember();dismiss();}else warn(ui::noArea());
+            return;
+        }
         if(output==Output::File){
-            if(savePng(shot))dismiss();
+            if(savePng(shot)){remember();dismiss();}
             return;
         }
         // Never fall back to writing a file. Keep the selection on failure.
         if(!shot->copy(wnd)){warn(ui::clipboardBusy());return;}
-        pending=std::move(shot);
+        pending=std::move(shot);remember();
         dismiss();
         notify(ui::copied(),ui::pasteHint());
     }catch(...){warn(ui::noArea());}
 }
-void record(){
+void record(bool afterDelay=false){
     if(mode!=Select || !sel.valid())return;
-    if(!marks.empty()){warn(ui::marksWarning());return;}
+    if(!marks.empty()){
+        if(MessageBoxW(wnd,tr(L"Clear all marks and record live without redactions?",L"清除全部標記並錄影？影片不會有遮罩。",L"清除全部标记并录像？视频不会有遮罩。"),L"QuickShot",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2|MB_TOPMOST)!=IDYES)return;
+        marks.clear();penMode=0;InvalidateRect(wnd,nullptr,FALSE);
+    }
     RECT area=sel.r;int w=width(area),h=height(area);
     if(w<32 || h<32 || w>4096 || h>4096 || 1LL*((w+1)&~1)*((h+1)&~1)>4096LL*2160){
         warn(ui::areaLimit());return;
     }
     auto m=monitor({area.right-1,area.bottom-1});
     OffsetRect(&m,desk.left,desk.top);OffsetRect(&area,desk.left,desk.top);
-    dismiss();
     try{
         auto name=filename(true);
+        auto dir=fs::path(name).parent_path().wstring();
+        if(FAILED(verifyDirectory(dir))){
+            if(MessageBoxW(wnd,(dir+L"\n"+tr(L"Cannot write here. Choose another folder?",L"無法寫入。要重新選擇資料夾嗎？",L"无法写入。要重新选择文件夹吗？")).c_str(),L"QuickShot",MB_YESNO|MB_TOPMOST)!=IDYES)return;
+            chooseCaptureDirectory();return;
+        }
         if(Recording::almostFull(name)){warn(ui::diskLow());return;}
+        if(delayed && !afterDelay){
+            if(!SetTimer(wnd,3,100,nullptr)){warn(ui::initFailed());return;}
+            countdown=3;deadline=GetTickCount64()+3000;InvalidateRect(wnd,nullptr,FALSE);return;
+        }
+        remember();dismiss();rec.level=0;rec.minutes=-1;
         int tw=px(279),th=px(48),gap=px(10);
         int x=fit(area.right-tw,m.left+gap,m.right-gap-tw), y=area.bottom+gap;
         if(y+th>m.bottom)y=area.top-gap-th;
@@ -467,7 +554,7 @@ void record(){
         if(!pauseKey)notify(ui::pauseBusy(),ui::pauseHint());
         SetTimer(wnd,1,200,nullptr);
         rec.start(wnd,area,name,withCursor,soundMode);
-    }catch(...){dismiss();warn(ui::initFailed());}
+    }catch(...){if(mode!=Select)dismiss();warn(ui::initFailed());}
 }
 void pauseRec(){
     if(mode==Record && rec.ready){rec.paused=!rec.paused;InvalidateRect(wnd,nullptr,FALSE);}
@@ -477,7 +564,9 @@ void stop(){
     mode=Finishing;rec.stop=true;InvalidateRect(wnd,nullptr,FALSE);
 }
 void trigger(){
-    if(mode==Ready)begin();
+    if(!IsWindowEnabled(wnd) || ocrWorker.joinable())return;
+    if(mode==Ready && strip)scrollStep(false);
+    else if(mode==Ready)begin();
     else if(mode==Select)dismiss();
     else if(mode==Record)stop();
 }
@@ -510,6 +599,11 @@ void menu(){
     if(mode==Ready && pending && GetClipboardOwner()==wnd)
         AppendMenuW(list,MF_STRING,8,ui::saveLast());
     AppendMenuW(list,MF_STRING|(mode==Ready?0:MF_GRAYED),9,ui::chooseFolder());
+    if(!lastFile.empty()){
+        AppendMenuW(list,MF_STRING,21,tr(L"Open last file",L"開啟上次儲存的檔案",L"打开上次保存的文件"));
+        AppendMenuW(list,MF_STRING,22,tr(L"Show in folder",L"在資料夾中顯示",L"在文件夹中显示"));
+    }
+    if(strip)AppendMenuW(list,MF_STRING,23,tr(L"Discard scroll capture",L"捨棄長截圖",L"丢弃长截图"));
     AppendMenuW(list,MF_STRING,3,ui::openPictures());
     AppendMenuW(list,MF_STRING,4,ui::openVideos());
     AppendMenuW(list,MF_STRING|(withCursor?MF_CHECKED:0)|(mode==Ready?0:MF_GRAYED),5,ui::showCursor());
@@ -531,6 +625,12 @@ void menu(){
     DestroyMenu(list);PostMessageW(wnd,WM_NULL,0,0);
     if(id==1)trigger();
     else if(id==2)pauseRec();
+    else if(id==21)ShellExecuteW(wnd,L"open",lastFile.c_str(),nullptr,nullptr,SW_SHOW);
+    else if(id==22){
+        auto pidl=ILCreateFromPathW(lastFile.c_str());
+        if(pidl){SHOpenFolderAndSelectItems(pidl,0,nullptr,0);ILFree(pidl);}
+    }
+    else if(id==23)strip.reset();
     else if(id==8)saveLast();
     else if(id==9 && mode==Ready)chooseCaptureDirectory();
     else if(id==3 || id==4){
@@ -553,13 +653,23 @@ void menu(){
         }else if(mode==Ready)warn(ui::keyBusy()+key);
     }
     else if(id==6)MessageBoxW(wnd,(ui::helpTitle()+key+
-        ui::helpText()).c_str(),L"QuickShot",MB_OK|MB_TOPMOST);
+        ui::helpText()+tr(L"\nF2  Previous area   W  Window   D  Size\nT  Text   N  Number   Del  Clear   M  More\nP  Pin   O  OCR   L  Scroll capture",
+        L"\nF2  上次選區   W  視窗   D  尺寸\nT  文字   N  編號   Del  清除   M  更多\nP  釘選   O  文字辨識   L  長截圖",
+        L"\nF2  上次选区   W  窗口   D  尺寸\nT  文字   N  编号   Del  清除   M  更多\nP  置顶   O  文字识别   L  长截图")).c_str(),L"QuickShot",MB_OK|MB_TOPMOST);
     else if(id==7){quit=true;SendMessageW(wnd,WM_CLOSE,0,0);}
 }
 LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     POINT pt={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     if(msg==taskbar && taskbar){addIcon();return 0;}
+    if(mode==Select && (countdown || ocrWorker.joinable()) &&
+       (msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN || msg==WM_KEYDOWN)){
+        if(countdown && (msg==WM_RBUTTONDOWN || (msg==WM_KEYDOWN && wp==VK_ESCAPE))){
+            countdown=0;KillTimer(h,3);InvalidateRect(h,nullptr,FALSE);
+        }
+        return 0;
+    }
     switch(msg){
+    case OcrDone:finishOcr();return 0;
     // Chinese input methods would turn the R shortcut into VK_PROCESSKEY.
     case WM_CREATE:ImmAssociateContext(h,nullptr);return 0;
     // Windows may end the process when this returns, so finish the MP4 first.
@@ -581,12 +691,19 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(lp==WM_RBUTTONUP)menu();
         else if(lp==WM_LBUTTONUP)trigger();
         return 0;
-    case WM_DISPLAYCHANGE:if(mode==Select)dismiss();else if(mode==Record){rec.early=true;stop();}return 0;
+    case WM_DISPLAYCHANGE:strip.reset();if(mode==Select)dismiss();else if(mode==Record){rec.early=true;stop();}return 0;
     case WM_TIMER:
+        if(wp==3 && countdown && mode==Select){
+            auto now=GetTickCount64();
+            if(now>=deadline){KillTimer(h,3);countdown=0;record(true);}
+            else{countdown=int((deadline-now+999)/1000);InvalidateRect(h,nullptr,FALSE);}
+            return 0;
+        }
         if(wp==2 && mode==Ready && binding!=preferred && bindKey(preferred))notify(ui::restored(),key);
         if(wp==1 && mode==Record)InvalidateRect(h,nullptr,FALSE);return 0;
     case Done:{
         rec.join();dismiss();
+        if(SUCCEEDED((HRESULT)wp))lastFile=rec.result;
         if((HRESULT)wp==E_ABORT){notify(ui::canceled(),ui::noFrames());}
         else if(FAILED((HRESULT)wp)){
             wchar_t error[250];swprintf_s(error,ui::failed(),(unsigned)wp);
@@ -605,6 +722,7 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(quit)DestroyWindow(h);return 0;}
     case WM_SETCURSOR:
         if(mode==Select){
+            if(ocrWorker.joinable()){SetCursor(LoadCursorW(nullptr,IDC_WAIT));return TRUE;}
             int hit=sel.drag==Selection::Idle?sel.hit(sel.p,px(6)):sel.drag;
             LPCWSTR c=IDC_CROSS;
             if(action(sel.p))c=IDC_HAND;
@@ -623,11 +741,19 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(act==1)picture(Output::Clipboard);
             else if(act==8)picture(Output::File);
             else if(act==2)record();else if(act==3)dismiss();
+            else if(act==9)chooseAudio();
+            else if(act==10)exactSize();
+            else if(act==11 || act==12)editTool(act-6);
+            else if(act==13)picture(Output::Pin);
+            else if(act==14)picture(Output::OCR);
+            else if(act==15)moreTools();
             else if(act>=4)editTool(act-3);
+            else if((penMode==5 || penMode==6) && PtInRect(&sel.r,pt))placeLabel(pt);
             else if(penMode && PtInRect(&sel.r,pt)){
-                marks.push_back({penMode,pt,pt});drawing=true;SetCapture(h);InvalidateRect(h,nullptr,FALSE);
+                marks.push_back({penMode,pt,pt,tint,stroke});drawing=true;SetCapture(h);InvalidateRect(h,nullptr,FALSE);
             }
             else{if(sel.hit(pt,px(6))==Selection::New){marks.clear();penMode=0;}sel.begin(pt,px(6));SetCapture(h);InvalidateRect(h,nullptr,FALSE);}
+            InvalidateRect(h,nullptr,FALSE);
         }else if(mode==Record){
             if(pt.x>=px(190))stop();else if(pt.x>=px(122))pauseRec();
             else SendMessageW(h,WM_NCLBUTTONDOWN,HTCAPTION,0);
@@ -656,6 +782,16 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         else if(wp==VK_RETURN)picture(GetKeyState(VK_SHIFT)<0?Output::File:Output::Clipboard);
         else if(wp=='S' && GetKeyState(VK_CONTROL)<0)picture(Output::File);
         else if(wp=='C' && GetKeyState(VK_CONTROL)<0)picture(Output::Clipboard);
+        else if(wp==VK_F2)recall();
+        else if(wp=='W')fitWindow();
+        else if(wp==VK_DELETE){marks.clear();penMode=0;}
+        else if(wp=='T')editTool(5);
+        else if(wp=='N')editTool(6);
+        else if(wp=='P')picture(Output::Pin);
+        else if(wp=='O')picture(Output::OCR);
+        else if(wp=='M' && sel.valid())moreTools();
+        else if(wp=='D' && sel.valid())exactSize();
+        else if(wp=='L' && sel.valid())scrollStep(true);
         else if(wp=='R')record();
         else if(wp=='A' && GetKeyState(VK_CONTROL)<0)sel.r=monitor(sel.p);
         else if(sel.valid()){
@@ -668,7 +804,8 @@ LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(mode==Record || mode==Finishing){quit=true;stop();return 0;}
         DestroyWindow(h);return 0;
     case WM_DESTROY:
-        pending.reset();rec.join();if(binding>=0)UnregisterHotKey(h,10+binding);UnregisterHotKey(h,PauseId);
+        if(ocrWorker.joinable())ocrWorker.join();
+        pending.reset();strip.reset();rec.join();if(binding>=0)UnregisterHotKey(h,10+binding);UnregisterHotKey(h,PauseId);
         Shell_NotifyIconW(NIM_DELETE,&tray);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(h,msg,wp,lp);
@@ -699,4 +836,5 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR args,int){
     while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
     GdiplusShutdown(token);CoUninitialize();if(lock)CloseHandle(lock);return 0;
 }
+
 
