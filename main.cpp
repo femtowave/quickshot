@@ -1,6 +1,8 @@
 #include "selection.h"
 #include "language.h"
 #include <shellapi.h>
+#include <shlwapi.h>
+#pragma comment(lib,"shlwapi.lib")
 #include <imm.h>
 #include <memory>
 #include <commdlg.h>
@@ -476,10 +478,37 @@ void begin(){
         SetForegroundWindow(wnd);SetFocus(wnd);InvalidateRect(wnd,nullptr,FALSE);
     }catch(...){dismiss();warn(ui::noDesktop());}
 }
+// Create exclusively: two saves can have the same system clock timestamp.
+wstring saveNewPng(const Surface& shot,const fs::path& path){
+    const auto base=path.parent_path()/path.stem();
+    for(int i=0;i<1000;++i){
+        auto name=i?base.wstring()+L"_"+std::to_wstring(i)+L".png":path.wstring();
+        ComPtr<IStream> stream;
+        HRESULT hr=SHCreateStreamOnFileEx(name.c_str(),STGM_READWRITE|STGM_SHARE_EXCLUSIVE|STGM_FAILIFTHERE,
+                                          FILE_ATTRIBUTE_NORMAL,TRUE,nullptr,&stream);
+        if(FAILED(hr)){
+            if(hr==STG_E_FILEALREADYEXISTS || hr==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) ||
+               hr==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))continue;
+            throw hr;
+        }
+        try{
+            const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+            Bitmap b(shot.w,shot.h,shot.w*4,PixelFormat32bppRGB,shot.pixels);
+            if(b.Save(stream.Get(),&png,nullptr)!=Ok)throw E_FAIL;
+            check(stream->Commit(STGC_DEFAULT));
+        }catch(...){
+            stream.Reset();
+            DeleteFileW(name.c_str());
+            throw;
+        }
+        return name;
+    }
+    throw STG_E_FILEALREADYEXISTS;
+}
 bool savePng(const std::shared_ptr<Surface>& shot){
     try{
-        auto name=filename(false);
-        shot->save(name);lastFile=name;
+        auto name=saveNewPng(*shot,filename(false));
+        lastFile=name;
         notify(ui::saved(),name);
         return true;
     }catch(...){warn(ui::saveFailed());return false;}

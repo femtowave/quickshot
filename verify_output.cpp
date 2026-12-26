@@ -38,6 +38,8 @@ namespace fake {
 #define MessageBoxW(...) (++fake::warnings)
 #define Shell_NotifyIconW(...) ((void)0)
 #define GetKeyState(k) (fake::modifier==(k)?-1:0)
+// Force all saved screenshots to share one timestamp, even on a fast clock.
+#define GetLocalTime(t) (*(t)=SYSTEMTIME{2026,12,0,26,12,0,0,0})
 #include "main.cpp"
 
 void selectSample(){
@@ -216,9 +218,12 @@ int main(){
     GlobalUnlock(fake::image);
     assert(pending && pending->w==240 && pending->h==80);
     saveLast();
+    assert(!pending && fs::exists(lastFile));
+    const auto originalPng=lastFile;
     selectSample();
     screenshotOutput={5,false,{960,480}};
     press('S',VK_CONTROL);
+    assert(mode==Ready && lastFile!=originalPng && fs::exists(originalPng));
     int checked=0;
     for(auto& f:fs::directory_iterator(fake::root/L"QuickShot")){
         {
