@@ -76,11 +76,15 @@ struct Sound {
     }
     void run(bool on){system.run(on);mic.run(on);}
     void drain(){system.drain();mic.drain();}
+    std::atomic<int>* level=nullptr;
     void mix(short* dest,int count){
+        int peak=0;
         for(int k=0;k<count;k++){
             float y=(system.pop()+mic.pop())*(mask==3?0.64f:1.f);
             dest[k]=short(std::clamp(y,-1.f,1.f)*32767.f);
+            peak=std::max(peak,std::abs(int(dest[k])));
         }
+        if(level && peak>level->load())level->store(peak);
     }
 };
 struct AudioTrack {
