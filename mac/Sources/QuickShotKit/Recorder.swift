@@ -62,6 +62,8 @@ public final class Recorder: NSObject, @unchecked Sendable {
     private var audioInput: AVAssetWriterInput?
     private var audioFormat: CMAudioFormatDescription?
     private var mixer = Mixer()
+    private var videoBacklog: [(Int, CVPixelBuffer)] = []
+    private var queuedBytes = 0
     private var audioBacklog: [CMSampleBuffer] = []
     private(set) var busyTicks = 0
     private var wroteFrames = false, finishTried = false
@@ -354,12 +356,6 @@ public final class Recorder: NSObject, @unchecked Sendable {
                 let elapsed = Self.now() - origin
                 let frame = max(next, Int(elapsed * Double(Self.fps)))
                 skipped += frame - next
-                // Use spare time in this tick when the encoder is briefly busy.
-                // Leave at least 8 ms for audio, scheduling and stop requests.
-                let deadline = origin + Double(frame + 1) / Double(Self.fps) - 0.008
-                while videoInput?.isReadyForMoreMediaData == false && !stopping && Self.now() < deadline {
-                    Self.wait(0.001)
-                }
                 if try append(frame) { lastWritten = frame } else { skipped += 1; busyTicks += 1 }
                 next = frame + 1
                 collect(origin: origin, from: resumedAt, to: .infinity)
@@ -393,6 +389,11 @@ public final class Recorder: NSObject, @unchecked Sendable {
             if try append(next - 1) { lastWritten = next - 1 } else { Self.wait(0.005) }
         }
         guard lastWritten >= 0 else { return nil }
+        while !videoBacklog.isEmpty, Self.now() < limit {
+            try drainVideo()
+            if !videoBacklog.isEmpty { Self.wait(0.002) }
+        }
+        if !videoBacklog.isEmpty { throw CaptureError(message: "Video encoder did not drain") }
         videoInput?.markAsFinished()
         try writeSound(until: next * Mixer.rate / Self.fps)
         while !audioBacklog.isEmpty, Self.now() < limit {
@@ -406,7 +407,7 @@ public final class Recorder: NSObject, @unchecked Sendable {
 
     private func append(_ frame: Int) throws -> Bool {
         guard writer?.status == .writing else { throw writer?.error ?? CaptureError(message: "AVAssetWriter") }
-        guard videoInput?.isReadyForMoreMediaData == true else { return false }
+        try drainVideo()
         let image: CVPixelBuffer? = lock.withLock {
             defer { previous = nil }
             if let previous, Self.now() - previous.1 < 0.065, !stopRequested { return previous.0 }
@@ -414,12 +415,50 @@ public final class Recorder: NSObject, @unchecked Sendable {
             return latest
         }
         guard let buffer = image else { return false }
+        if videoBacklog.isEmpty && videoInput?.isReadyForMoreMediaData == true {
+            try submit(buffer, frame)
+        } else {
+            // The software encoder sometimes needs a second to start. Never
+            // hold the stream's surface pool hostage while waiting for it.
+            guard videoBacklog.count < 45,
+                  queuedBytes + CVPixelBufferGetDataSize(buffer) <= 64 * 1024 * 1024,
+                  let saved = Self.snapshot(buffer) else { return false }
+            queuedBytes += CVPixelBufferGetDataSize(saved)
+            videoBacklog.append((frame,saved))
+        }
+        return true
+    }
+
+    private static func snapshot(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        let w = CVPixelBufferGetWidth(source), h = CVPixelBufferGetHeight(source)
+        guard CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_32BGRA else { return nil }
+        var result: CVPixelBuffer?
+        guard CVPixelBufferCreate(nil,w,h,kCVPixelFormatType_32BGRA,nil,&result) == kCVReturnSuccess,
+              let result, CVPixelBufferLockBaseAddress(source,.readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(source,.readOnly) }
+        guard CVPixelBufferLockBaseAddress(result,[]) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(result,[]) }
+        guard let src = CVPixelBufferGetBaseAddress(source), let dst = CVPixelBufferGetBaseAddress(result) else { return nil }
+        let from = CVPixelBufferGetBytesPerRow(source), to = CVPixelBufferGetBytesPerRow(result)
+        for y in 0..<h { memcpy(dst.advanced(by:y*to),src.advanced(by:y*from),w*4) }
+        CVBufferPropagateAttachments(source,result)
+        return result
+    }
+
+    private func drainVideo() throws {
+        while let (frame, image) = videoBacklog.first, videoInput?.isReadyForMoreMediaData == true {
+            try submit(image,frame)
+            queuedBytes -= CVPixelBufferGetDataSize(image)
+            videoBacklog.removeFirst()
+        }
+    }
+
+    private func submit(_ buffer: CVPixelBuffer, _ frame: Int) throws {
         let time = CMTime(value: CMTimeValue(frame * Int(Self.videoScale) / Self.fps), timescale: Self.videoScale)
         guard adaptor?.append(buffer, withPresentationTime: time) == true else {
             throw writer?.error ?? CaptureError(message: "AVAssetWriter")
         }
         wroteFrames = true
-        return true
     }
 
     private func finishWriter() async throws {
