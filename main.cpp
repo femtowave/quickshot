@@ -1,6 +1,8 @@
 #include "selection.h"
 #include "language.h"
 #include <shellapi.h>
+#include <shlwapi.h>
+#pragma comment(lib,"shlwapi.lib")
 #include <imm.h>
 #include <memory>
 #include <commdlg.h>
@@ -27,7 +29,7 @@ bool quit=false,withCursor=true;
 wstring key;
 float scale=1;
 int px(int n){return int(n*scale+0.5f);}
-const Color mint(87,235,205),white(248,251,255),dim(181,200,219),ink(14,28,43),red(255,93,104);
+const Color mint(169,217,199),white(251,249,242),dim(188,201,201),ink(29,45,54),red(255,139,116);
 
 
 int soundMode=0, binding=-1, preferred=0;
@@ -317,26 +319,29 @@ void label(Graphics& g,RECT r,const wstring& text,Color color,int size=14,bool b
 void panel(Graphics& g,RECT r,float zoom=scale){
     auto px=[zoom](int n){return int(n*zoom+0.5f);};
     RECT shadow=r;InflateRect(&shadow,px(3),px(3));OffsetRect(&shadow,0,px(2));
-    rounded(g,shadow,px(17),Color(60,0,0,0));rounded(g,r,px(14),ink);
+    rounded(g,shadow,px(15),Color(42,12,25,31));rounded(g,r,px(12),ink);
 }
 void toolbar(Graphics& g,const ToolbarLayout& layout){
     auto px=[&](int n){return layout.pixels(n);};
     auto t=layout.bounds;panel(g,t,layout.zoom);
     int x=t.left,y=t.top,hover=layout.hit(sel.p);
     auto tile=[&](int a,int b,int top=7,int h=42){return box(x+px(a),y+px(top),px(b),px(h));};
-    rounded(g,tile(7,118),px(9),hover==1?Color(158,255,233):mint);
-    rounded(g,tile(132,98),px(9),hover==8?Color(58,85,100):Color(37,53,71));
-    rounded(g,tile(236,114),px(9),hover==2?Color(70,71,88):Color(37,53,71));
+    rounded(g,tile(7,118),px(9),hover==1?Color(199,235,219):mint);
+    if(hover==8)rounded(g,tile(132,98),px(9),Color(59,86,88));
+    if(hover==2)rounded(g,tile(236,114),px(9),Color(86,66,65));
+    Pen divider(Color(74,93,98),layout.zoom);
+    for(int offset:{233,352,561})
+        g.DrawLine(&divider,x+px(offset),y+px(17),x+px(offset),y+px(39));
     bool english=ui::current==ui::English;
     const wchar_t* names[]={ui::arrow(),ui::box(),ui::mask(),ui::undo()};
     for(int i=0;i<4;i++){
         RECT btn=tile(355+52*i,48);
-        if(hover==i+4 || penMode==i+1)rounded(g,btn,px(8),Color(46,69,88));
+        if(hover==i+4 || penMode==i+1)rounded(g,btn,px(8),Color(53,79,82));
         auto color=i==3 && marks.empty()?dim:penMode==i+1?mint:white;
         label(g,tile(355+52*i,48,7,19),i==0?L"↗":i==1?L"□":i==2?L"■":L"Ctrl+Z",color,i==3?10:15,true,false,layout.zoom);
         label(g,tile(355+52*i,48,25,21),names[i],color,english?11:13,true,false,layout.zoom);
     }
-    if(hover==3)rounded(g,tile(563,42),px(9),Color(52,68,84));
+    if(hover==3)rounded(g,tile(563,42),px(9),Color(53,79,82));
     Pen camera(ink,2*layout.zoom);
     g.DrawRectangle(&camera,x+px(20),y+px(22),px(18),px(13));
     g.DrawEllipse(&camera,x+px(26),y+px(25),px(6),px(6));
@@ -345,7 +350,7 @@ void toolbar(Graphics& g,const ToolbarLayout& layout){
     label(g,tile(78,44),L"Enter",ink,12,false,true,layout.zoom);
     label(g,tile(134,43),ui::saveButton(),white,english?13:15,true,false,layout.zoom);
     label(g,tile(174,55),L"Ctrl+S",dim,12,false,true,layout.zoom);
-    SolidBrush dot(red);g.FillEllipse(&dot,x+px(253),y+px(21),px(14),px(14));
+    SolidBrush dot(red);g.FillEllipse(&dot,x+px(254),y+px(22),px(12),px(12));
     label(g,tile(269,56),ui::record(),white,english?13:15,true,false,layout.zoom);label(g,tile(324,21),L"R",dim,15,false,true,layout.zoom);
     Pen cross(dim,2*layout.zoom);
     g.DrawLine(&cross,x+px(578),y+px(22),x+px(590),y+px(34));
@@ -360,19 +365,23 @@ void paintSelection(){
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
     RECT r=sel.r;
     if(sel.valid())g.ExcludeClip(Rect(r.left,r.top,width(r),height(r)));
-    SolidBrush shade(Color(119,3,12,22));g.FillRectangle(&shade,0,0,w,h);g.ResetClip();
+    SolidBrush shade(Color(106,19,32,39));g.FillRectangle(&shade,0,0,w,h);g.ResetClip();
     if(!sel.valid()){
         auto m=monitor(sel.p);
         int x=(m.left+m.right-px(398))/2,y=m.top+px(37);
+        Pen guide(Color(155,184,230,213),1.0f);
+        g.DrawLine(&guide,sel.p.x,0,sel.p.x,h);g.DrawLine(&guide,0,sel.p.y,w,sel.p.y);
         panel(g,box(x,y,px(398),px(54)));
-        label(g,box(x+px(12),y,px(105),px(54)),L"QuickShot",mint,17,true);
+        SolidBrush sun(red);
+        g.FillEllipse(&sun,x+px(17),y+px(22),px(10),px(10));
+        label(g,box(x+px(30),y,px(92),px(54)),L"QuickShot",white,16,true);
         label(g,box(x+px(120),y,px(176),px(54)),ui::select(),white,14);
         label(g,box(x+px(298),y,px(92),px(54)),ui::cancel(),dim,13);
-        Pen guide(Color(130,132,252,228),1.0f);
-        g.DrawLine(&guide,sel.p.x,0,sel.p.x,h);g.DrawLine(&guide,0,sel.p.y,w,sel.p.y);
         return;
     }
     drawMarks(g,0,0);
+    Pen keyline(Color(140,20,38,44),4*scale);
+    g.DrawRectangle(&keyline,r.left-1,r.top-1,width(r)+1,height(r)+1);
     Pen outline(mint,2*scale);
     g.DrawRectangle(&outline,r.left-1,r.top-1,width(r)+1,height(r)+1);
     SolidBrush b(white);
@@ -428,12 +437,12 @@ void paintRecording(){
     if(rec.minutes>=0)label(g,box(px(9),px(26),px(72),px(18)),L"~"+std::to_wstring(rec.minutes.load())+L" min",dim,11,false,true);
     if(soundMode){
         int level=paused?0:rec.level.exchange(0);
-        rounded(g,box(px(82),px(32),px(33),px(6)),px(2),Color(55,74,93));
+        rounded(g,box(px(82),px(32),px(33),px(6)),px(2),Color(71,92,97));
         SolidBrush meter(level>30000?red:mint);
         g.FillRectangle(&meter,px(82),px(32),px(33)*level/32767,px(6));
     }
     if(mode==Finishing){label(g,box(px(119),0,px(155),px(48)),ui::saving(),dim);return;}
-    rounded(g,box(px(122),px(6),px(61),px(36)),px(8),Color(42,61,79));
+    rounded(g,box(px(122),px(6),px(61),px(36)),px(8),Color(46,65,73));
     label(g,box(px(122),0,px(61),px(48)),paused?ui::resume():ui::pause(),white,ui::current==ui::English?13:14,true);
     rounded(g,box(px(190),px(6),px(82),px(36)),px(8),red);
     label(g,box(px(190),0,px(82),px(48)),ui::stopButton(),ink,14,true);
@@ -449,6 +458,7 @@ void dismiss(){
     canvas.reset();desktop.reset();
 }
 #include "extras.h"
+#include "screenshot_output.h"
 #include "tools.h"
 #include "scroll.h"
 void begin(){
@@ -461,16 +471,44 @@ void begin(){
         canvas.init(width(desk),height(desk));
         POINT p;GetCursorPos(&p);
         sel.init(width(desk),height(desk),{p.x-desk.left,p.y-desk.top});
+        screenshotOutput={};
         marks.clear();penMode=0;drawing=false;mode=Select;
         SetWindowPos(wnd,HWND_TOPMOST,desk.left,desk.top,width(desk),height(desk),SWP_SHOWWINDOW);
         scale=GetDpiForWindow(wnd)/96.f;
         SetForegroundWindow(wnd);SetFocus(wnd);InvalidateRect(wnd,nullptr,FALSE);
     }catch(...){dismiss();warn(ui::noDesktop());}
 }
+// Create exclusively: two saves can have the same system clock timestamp.
+wstring saveNewPng(const Surface& shot,const fs::path& path){
+    const auto base=path.parent_path()/path.stem();
+    for(int i=0;i<1000;++i){
+        auto name=i?base.wstring()+L"_"+std::to_wstring(i)+L".png":path.wstring();
+        ComPtr<IStream> stream;
+        HRESULT hr=SHCreateStreamOnFileEx(name.c_str(),STGM_READWRITE|STGM_SHARE_EXCLUSIVE|STGM_FAILIFTHERE,
+                                          FILE_ATTRIBUTE_NORMAL,TRUE,nullptr,&stream);
+        if(FAILED(hr)){
+            if(hr==STG_E_FILEALREADYEXISTS || hr==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) ||
+               hr==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))continue;
+            throw hr;
+        }
+        try{
+            const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+            Bitmap b(shot.w,shot.h,shot.w*4,PixelFormat32bppRGB,shot.pixels);
+            if(b.Save(stream.Get(),&png,nullptr)!=Ok)throw E_FAIL;
+            check(stream->Commit(STGC_DEFAULT));
+        }catch(...){
+            stream.Reset();
+            DeleteFileW(name.c_str());
+            throw;
+        }
+        return name;
+    }
+    throw STG_E_FILEALREADYEXISTS;
+}
 bool savePng(const std::shared_ptr<Surface>& shot){
     try{
-        auto name=filename(false);
-        shot->save(name);lastFile=name;
+        auto name=saveNewPng(*shot,filename(false));
+        lastFile=name;
         notify(ui::saved(),name);
         return true;
     }catch(...){warn(ui::saveFailed());return false;}
@@ -496,6 +534,7 @@ void picture(Output output){
             if(pinShot(shot)){remember();dismiss();}else warn(ui::noArea());
             return;
         }
+        shot=screenshotOutput.render(shot);
         if(output==Output::File){
             if(savePng(shot)){remember();dismiss();}
             return;

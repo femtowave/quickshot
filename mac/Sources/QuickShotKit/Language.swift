@@ -37,9 +37,9 @@ public enum UI {
     public static var undo: String { pick("Undo", "復原", "撤销") }
     public static var snap: String { pick("Copy", "複製", "复制") }
     public static var record: String { pick("Record", "錄影", "录屏") }
-    public static var select: String { pick("Drag to select an area", "拖曳框選截圖或錄影範圍", "拖动选择截图或录屏区域") }
+    public static var select: String { pick("Drag to select", "拖曳框選範圍", "拖动选择区域") }
     public static var cancel: String { pick("Esc  Cancel", "Esc 取消", "Esc 取消") }
-    public static var audioBadge: String { pick("Audio  /  ", "錄音  /  ", "录音  /  ") }
+    public static var audioBadge: String { pick("Audio · ", "錄音 · ", "录音 · ") }
     public static var starting: String { pick("Starting recording…", "正在啟動錄影…", "正在开始录屏…") }
     public static var stop: String { pick("Stop", "停止", "停止") }
     public static var saving: String { pick("Saving MP4…", "正在儲存 MP4…", "正在保存 MP4…") }

@@ -33,6 +33,42 @@ final class OutputTests: XCTestCase {
         return bytes[..<3].map(Int.init)
     }
 
+    @MainActor func testScreenshotOutput() throws {
+        for (i, size) in [(1280,720), (1920,1080), (2560,1440), (3840,2160)].enumerated() {
+            let output = ScreenshotOutput(choice: i + 1)
+            let landscape = try XCTUnwrap(output.pixels(1600,900))
+            let portrait = try XCTUnwrap(output.pixels(900,1600))
+            XCTAssertEqual([landscape.0, landscape.1], [size.0, size.1])
+            XCTAssertEqual([portrait.0, portrait.1], [size.1, size.0])
+        }
+        for bad in ["", "0x20", "-1x5", "20x10x2", "16384x16384", "17000x1"] {
+            XCTAssertNil(ScreenshotOutput(choice: 5, customSize: bad).pixels(100,100))
+        }
+        let input = render(480,160) {
+            NSColor.white.setFill()
+            CGRect(x: 0, y: 0, width: 480, height: 160).fill()
+        }
+        let mask = Mark(kind: .mask, a: Point(10,20), b: Point(50,60))
+        let image = try XCTUnwrap(Screenshot.compose(input, area: Box(0,0,480,160), marks: [mask], scale: 1))
+        XCTAssertTrue(ScreenshotOutput().render(image) === image)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for (lock, size, w, h) in [(true,"240 × 120",240,80), (false,"960x480",960,480)] {
+            let output = ScreenshotOutput(choice: 5, locked: lock, customSize: size)
+            let result = try XCTUnwrap(output.render(image))
+            XCTAssertEqual(pixel(result, w/24, h/5), [12,17,23])
+            XCTAssertEqual(pixel(result, 0, 0), [255,255,255])
+            let png = try XCTUnwrap(Screenshot.png(result, scale: 2))
+            let file = folder.appendingPathComponent("resized-\(w).png")
+            try png.write(to: file)
+            XCTAssertTrue(Screenshot.copy(png, to: board))
+            for bytes in [try Data(contentsOf: file), try XCTUnwrap(board.data(forType: .png)), try XCTUnwrap(board.data(forType: .tiff))] {
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(data: bytes))
+                XCTAssertEqual([bitmap.pixelsWide,bitmap.pixelsHigh], [w,h])
+            }
+        }
+    }
+
     func testOverlayInAllLanguages() throws {
         defer { UI.current = .english }
         for language in Language.allCases {

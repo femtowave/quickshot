@@ -40,15 +40,14 @@ final class SelectionSession {
         displays[i].selection.r = r
         refresh()
     }
+    private(set) var output = ScreenshotOutput()
     private func size() {
         let r = current.selection.r
         hide()
         defer { if current.view.session != nil { show(); refresh() } }
-        guard let input = Entry.ask(UI.pick("Width x height", "寬 x 高", "宽 x 高"), value: "\(r.width) x \(r.height)") else { return }
-        let values = input.lowercased().split(whereSeparator: { $0 == "x" || $0 == "×" })
-        guard values.count == 2, let w = Int(values[0].trimmingCharacters(in: .whitespaces)),
-              let h = Int(values[1].trimmingCharacters(in: .whitespaces)),
-              w > 0, h > 0, w <= current.image.width, h <= current.image.height else { NSSound.beep(); return }
+        guard let (w,h,settings) = SizeDialog().ask(r, screen: current.box, value: output),
+              current.view.session != nil else { return }
+        output = settings
         let box = Box(min(r.left,current.image.width-w), min(r.top,current.image.height-h),w,h)
         displays[active].selection.r = box
     }

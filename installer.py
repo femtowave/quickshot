@@ -59,15 +59,15 @@ call("SummaryInfoPersist",[u],summary)
 close(summary)
 table("Property","Property CHAR(72) NOT NULL,Value CHAR(0) NOT NULL",[
     ("ProductName","QuickShot"),("Manufacturer","QuickShot"),("ProductLanguage","1033"),
-    ("ProductVersion","2.2.0"),("ProductCode","{5240297D-F359-4A00-BF46-D70A4A9A17E8}"),
+    ("ProductVersion","2.3.0"),("ProductCode","{B1824405-19E8-4894-AC81-2DB2C5A0788F}"),
     ("UpgradeCode","{280EB1AA-86F9-47CC-BED3-E2E7E10837EF}"),("INSTALLLEVEL","1"),
     ("SecureCustomProperties","PREVIOUS;NEWER"),
     ("ARPNOMODIFY","1"),("ARPCOMMENTS","Alt + S screen capture and recording")])
 # Upgrade only prior per-user QuickShot releases, within the install transaction.
 sql("CREATE TABLE `Upgrade` (`UpgradeCode` CHAR(38) NOT NULL, `VersionMin` CHAR(20), `VersionMax` CHAR(20), `Language` CHAR(255), `Attributes` LONG NOT NULL, `Remove` CHAR(255), `ActionProperty` CHAR(72) NOT NULL PRIMARY KEY `UpgradeCode`, `VersionMin`, `VersionMax`, `Language`, `Attributes`)")
 upgrade="{280EB1AA-86F9-47CC-BED3-E2E7E10837EF}"
-sql(f"INSERT INTO `Upgrade` (`UpgradeCode`,`VersionMax`,`Attributes`,`ActionProperty`) VALUES ('{upgrade}','2.2.0',0,'PREVIOUS')")
-sql(f"INSERT INTO `Upgrade` (`UpgradeCode`,`VersionMin`,`Attributes`,`ActionProperty`) VALUES ('{upgrade}','2.2.0',2,'NEWER')")
+sql(f"INSERT INTO `Upgrade` (`UpgradeCode`,`VersionMax`,`Attributes`,`ActionProperty`) VALUES ('{upgrade}','2.3.0',0,'PREVIOUS')")
+sql(f"INSERT INTO `Upgrade` (`UpgradeCode`,`VersionMin`,`Attributes`,`ActionProperty`) VALUES ('{upgrade}','2.3.0',2,'NEWER')")
 table("LaunchCondition","Condition CHAR(255) NOT NULL,Description CHAR(255) NOT NULL LOCALIZABLE",
       [("Installed OR NOT NEWER","A newer version of QuickShot is installed.")])
 table("Directory","Directory CHAR(72) NOT NULL,Directory_Parent CHAR(72),DefaultDir CHAR(255) NOT NULL LOCALIZABLE",[
@@ -83,7 +83,7 @@ sql("INSERT INTO `FeatureComponents` (`Feature_`,`Component_`) VALUES ('Main','A
 table("Registry","Registry CHAR(72) NOT NULL,Root SHORT NOT NULL,Key CHAR(255) NOT NULL LOCALIZABLE,Name CHAR(255) LOCALIZABLE,Value CHAR(0) LOCALIZABLE,Component_ CHAR(72) NOT NULL",
       [("Installed",1,r"Software\QuickShot","Location","[INSTALLDIR]","App")])
 table("File","File CHAR(72) NOT NULL,Component_ CHAR(72) NOT NULL,FileName CHAR(255) NOT NULL LOCALIZABLE,FileSize LONG NOT NULL,Version CHAR(72),Language CHAR(20),Attributes SHORT,Sequence SHORT NOT NULL",
-      [("QuickShot.exe","App","QSHOT.EXE|QuickShot.exe",exe.stat().st_size,"2.2.0.0","1033",512,1)])
+      [("QuickShot.exe","App","QSHOT.EXE|QuickShot.exe",exe.stat().st_size,"2.3.0.0","1033",512,1)])
 table("Media","DiskId SHORT NOT NULL,LastSequence LONG NOT NULL,DiskPrompt CHAR(64) LOCALIZABLE,Cabinet CHAR(255),VolumeLabel CHAR(32),Source CHAR(72)",
       [(1,1,None,"#media.cab")])
 table("Shortcut","Shortcut CHAR(72) NOT NULL,Directory_ CHAR(72) NOT NULL,Name CHAR(128) NOT NULL LOCALIZABLE,Component_ CHAR(72) NOT NULL,Target CHAR(72) NOT NULL,Arguments CHAR(255),Description CHAR(255) LOCALIZABLE,Hotkey SHORT,Icon_ CHAR(72),IconIndex SHORT,ShowCmd SHORT,WkDir CHAR(72)",
@@ -114,7 +114,7 @@ version = Path("../app.rc").read_text(encoding="utf-8")
 Path("version.rc").write_text(version.replace("QuickShot.exe","QuickShotSetup.exe"),encoding="utf-8")
 subprocess.run(["rc","/nologo","/i",".","/fo","setup.res","../setup.rc"],check=True)
 subprocess.run(["cl","/nologo","/std:c++17","/EHsc","/utf-8","/O2","/MT","/W4",
-                "../setup.cpp","setup.res","user32.lib","advapi32.lib","shell32.lib",
+                "../setup.cpp","setup.res","gdi32.lib","gdiplus.lib","shlwapi.lib","user32.lib","advapi32.lib","shell32.lib",
                 "msi.lib","ole32.lib","uuid.lib","/Fe:QuickShotSetup.exe","/link","/SUBSYSTEM:WINDOWS",
                 "/MANIFEST:EMBED","/MANIFESTINPUT:../app.manifest"],check=True)
 print(Path("QuickShotSetup.exe").resolve())

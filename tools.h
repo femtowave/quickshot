@@ -72,9 +72,3 @@ void placeLabel(POINT p){
     }
     marks.push_back({penMode,p,p,tint,stroke,text});
 }
-void exactSize(){
-    Input in{tr(L"Width x height (px)",L"寬 x 高（像素）",L"宽 x 高（像素）"),
-        std::to_wstring(width(sel.r))+L" x "+std::to_wstring(height(sel.r)),true};
-    prompt(in);
-}
-

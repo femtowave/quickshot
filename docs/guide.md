@@ -1,6 +1,6 @@
 # QuickShot guide
 
-[QuickShot](../README.md) · [Downloads](https://github.com/femtowave/quickshot/releases/tag/v2.2.0)
+[QuickShot](../README.md) · [Downloads](https://github.com/femtowave/quickshot/releases/tag/v2.3.0)
 
 ## Work with a selection
 
@@ -8,7 +8,9 @@
   <img src="images/quickshot-mac.png" width="100%" alt="QuickShot on macOS with arrow, box and opaque mask annotations on a sample chart. The toolbar offers Copy, Save, Record, Text, Pin and OCR.">
 </p>
 
-**Frame a window.** Move the pointer over a window and press <kbd>W</kbd>. Use <kbd>D</kbd> to set exact dimensions or <kbd>F2</kbd> to reuse the previous area.
+**Frame a window.** Move the pointer over a window and press <kbd>W</kbd>. Use <kbd>F2</kbd> to reuse the previous area.
+
+Click the size badge or press **D**. Change **Output** to resize the entire screenshot without changing the selection. Choose Original, 720p, 1080p, 2K (2560 × 1440), 4K or Custom. Lock aspect ratio fits the image inside the target and rotates preset bounds for portrait captures. Unlock to stretch to exact dimensions. Check the PNG size before applying. This affects Copy and Save for this capture only.
 
 **Explain a step.** Add a text label with <kbd>T</kbd> or numbered markers with <kbd>N</kbd>. Use the opaque mask to cover private details in screenshots. Live recordings show the original screen, including notifications.
 

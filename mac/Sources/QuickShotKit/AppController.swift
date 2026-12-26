@@ -53,7 +53,12 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         if binding != nil && binding != preferred { toast.show(UI.fallback, UI.fallbackHint + keyName) }
         else if binding == nil { toast.show(UI.ready, UI.keyNone) }
-        else if !openedAtLogin { toast.show(UI.ready, keyName + UI.readyHint) }
+        else if !openedAtLogin {
+            let defaults = UserDefaults.standard
+            let firstLaunch = !defaults.bool(forKey: "didShowDawnWelcome")
+            toast.show(UI.ready, keyName + UI.readyHint, welcome: firstLaunch)
+            if firstLaunch { defaults.set(true, forKey: "didShowDawnWelcome") }
+        }
     }
     private var openedAtLogin: Bool {
         guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == AEEventID(kAEOpenApplication) else { return false }
@@ -275,7 +280,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     private func picture(toClipboard: Bool) {
         guard mode == .selecting, let session, session.current.selection.valid else { return }
         let display = session.current
-        guard let image = Screenshot.compose(display.image, area: display.selection.r, marks: session.marks, scale: display.scale),
+        guard let source = Screenshot.compose(display.image, area: display.selection.r, marks: session.marks, scale: display.scale),
+              let image = session.output.render(source),
               let png = Screenshot.png(image, scale: display.scale) else { warn(UI.noArea); return }
         session.remember()
         if !toClipboard {
@@ -287,11 +293,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegat
     @discardableResult private func copyPNG(_ png: Data) -> Bool {
         // Never fall back to writing a file. Keep the selection on failure.
         let board = NSPasteboard.general
-        let item = NSPasteboardItem()
-        item.setData(png, forType: .png)
-        if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
-        board.clearContents()
-        guard board.writeObjects([item]) else { warn(UI.clipboardBusy); return false }
+        guard Screenshot.copy(png, to: board) else { warn(UI.clipboardBusy); return false }
         pending = (png, board.changeCount)
         dismiss()
         toast.show(UI.copied, UI.pasteHint)

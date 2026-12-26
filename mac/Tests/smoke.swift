@@ -254,6 +254,13 @@ screenshot("2-hint")
 drag((200, 150), (600, 400))
 pause(0.3)
 screenshot("3-selected")
+key(2) // D opens the same size dialog as the selection badge.
+check(wait(5) { messageVisible(pid) }, "Screenshot size dialog opens")
+pause(0.4)
+screenshot("3a-size")
+key(53)
+check(wait(5) { overlayVisible(pid) }, "Cancel returns to the selection")
+pause(0.3)
 let images = files(.picturesDirectory, "png").count
 key(36) // Return
 check(wait(3) { !overlayVisible(pid) }, "Return closes the selection")
